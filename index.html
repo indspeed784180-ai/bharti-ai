@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>BHARTI AI — Exam Preparation</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header><div class="brand">BHARTI <span>AI</span></div><button id="logoutBtn" class="ghost hidden">Logout</button></header>
+  <main>
+    <section id="authView" class="panel">
+      <p class="eyebrow">YOUR COMPETITIVE EXAM PARTNER</p>
+      <h1>Prepare smarter.<br><span>Achieve more.</span></h1>
+      <div class="tabs"><button id="loginTab" class="active">Login</button><button id="registerTab">Create account</button></div>
+      <form id="authForm">
+        <label id="nameWrap" class="hidden">Full name<input id="name" autocomplete="name"></label>
+        <label>Email address<input id="email" type="email" required autocomplete="email"></label>
+        <label>Password<input id="password" type="password" required minlength="6" autocomplete="current-password"></label>
+        <label id="stateWrap" class="hidden">State
+          <select id="state"><option value="">Select your state</option><option>Assam</option><option>Arunachal Pradesh</option><option>Bihar</option><option>Delhi</option><option>Uttar Pradesh</option><option>West Bengal</option><option>Other</option></select>
+        </label>
+        <button class="primary" type="submit" id="submitBtn">Login</button>
+        <p id="authMessage" class="message" role="status"></p>
+      </form>
+    </section>
+    <section id="homeView" class="hidden">
+      <div class="welcome"><p class="eyebrow">BHARTI AI DASHBOARD</p><h1>Welcome, <span id="userName">Student</span></h1><p>Choose a section to continue your preparation.</p></div>
+      <div class="cards">
+        <article class="card"><h2>Daily Exam</h2><p>Attempt the exam published by the administrator.</p><span class="tag">Coming after secure exam backend</span></article>
+        <article class="card"><h2>Previous Year Questions</h2><p>Practice verified questions with exam, year and source details.</p><span class="tag">Question bank not yet connected</span></article>
+        <article class="card"><h2>Leaderboard</h2><p>Track points after verified exam submissions.</p><span class="tag">Not active yet</span></article>
+      </div>
+      <p class="notice">This is the initial starter version. Do not accept payments or launch public exams until secure server-side scoring, admin permissions and subscription expiry are implemented.</p>
+    </section>
+  </main>
+  <footer>© 2026 BHARTI AI · Competitive Exam Preparation</footer>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
