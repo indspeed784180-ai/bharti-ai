@@ -1,199 +1,42 @@
 <!DOCTYPE html>
-<html lang="hi">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bharti AI - Admin</title>
   <link rel="stylesheet" href="../css/style.css">
-  <style>
-    body { align-items: flex-start; }
-    .wrap { max-width: 900px; }
-    .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
-    .top h2 { margin: 0; font-size: 20px; }
-    .small { width: auto; margin: 0; padding: 8px 14px; font-size: 14px; }
-    .row { border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-top: 10px; background: #0e1628; }
-    .row b { font-size: 16px; }
-    .meta { color: var(--muted); font-size: 13px; margin-top: 4px; line-height: 1.5; }
-    .badge { display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 12px; margin-left: 6px; }
-    .on { background: #1d4d3b; color: var(--ok); }
-    .off { background: #3a2a2a; color: var(--danger); }
-    .acts { display: flex; gap: 8px; margin-top: 10px; }
-    .acts button { flex: 1; padding: 10px; border-radius: 8px; border: 0; font-weight: 700; cursor: pointer; font-size: 14px; }
-    .a { background: var(--accent); color: var(--accent-text); }
-    .e { background: #2a3555; color: var(--text); }
-    .acts button:disabled { opacity: .5; }
-  </style>
 </head>
 <body>
-  <div class="wrap">
-    <div class="brand">
-      <h1>BHARTI <span>AI</span> Admin</h1>
+  <div class="admin-app">
+    <div class="topbar">
+      <div class="logo">BHARTI <span>AI</span> &bull; Admin</div>
+      <button class="btn sm ghost hidden" id="logout" type="button">Log out</button>
     </div>
 
-    <div class="card" id="loginCard">
-      <form id="loginForm">
-        <label for="email">Admin email</label>
-        <input id="email" type="email" autocomplete="username" required>
-        <label for="pass">Password</label>
-        <input id="pass" type="password" autocomplete="current-password" required>
-        <button class="btn" type="submit">Login</button>
-      </form>
-    </div>
-
-    <div class="card hidden" id="panel">
-      <div class="top">
-        <h2>Users (<span id="count">0</span>)</h2>
-        <button class="btn small" id="logoutBtn" type="button">Logout</button>
+    <div class="wrap" id="loginBox">
+      <div class="card">
+        <form id="loginForm">
+          <label for="email">Admin email</label>
+          <input id="email" type="email" autocomplete="username" required>
+          <label for="pass">Password</label>
+          <input id="pass" type="password" autocomplete="current-password" required>
+          <button class="btn" type="submit">Log in</button>
+        </form>
       </div>
-      <input id="search" type="search" placeholder="Naam ya mobile se dhundo">
-      <div id="list"></div>
     </div>
 
+    <div id="panel" class="hidden">
+      <div class="atabs" id="tabs">
+        <button data-t="overview" class="active">Overview</button>
+        <button data-t="users">Users</button>
+        <button data-t="payments">Payments</button>
+        <button data-t="exams">Exams</button>
+        <button data-t="settings">Settings</button>
+      </div>
+      <div id="content"></div>
+    </div>
     <div class="msg" id="msg" role="status"></div>
   </div>
-
-  <script type="module">
-    import { auth, db } from "../js/firebase-config.js";
-    import {
-      signInWithEmailAndPassword, signOut, onAuthStateChanged
-    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-    import {
-      collection, getDocs, doc, updateDoc, query, orderBy, limit, Timestamp
-    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-
-    const $ = (id) => document.getElementById(id);
-    const msg = $("msg");
-    const say = (t, k) => { msg.textContent = t; msg.className = "msg " + (k || ""); };
-    const DAY = 86400000;
-    let users = [];
-
-    $("loginForm").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const btn = e.submitter; btn.disabled = true; say("Login ho raha hai...");
-      try {
-        await signInWithEmailAndPassword(auth, $("email").value.trim(), $("pass").value);
-      } catch (err) {
-        say("Email ya password galat hai.", "err");
-        btn.disabled = false;
-      }
-    });
-
-    $("logoutBtn").onclick = () => signOut(auth);
-
-    onAuthStateChanged(auth, async (user) => {
-      if (!user) {
-        $("loginCard").classList.remove("hidden");
-        $("panel").classList.add("hidden");
-        $("loginForm").querySelector("button").disabled = false;
-        return;
-      }
-      $("loginCard").classList.add("hidden");
-      $("panel").classList.remove("hidden");
-      await loadUsers();
-    });
-
-    async function loadUsers() {
-      say("Users load ho rahe hain...");
-      try {
-        const q = query(collection(db, "users"), orderBy("createdAt", "desc"), limit(300));
-        const snap = await getDocs(q);
-        users = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-        say("");
-        render();
-      } catch (err) {
-        users = [];
-        render();
-        say(err.code === "permission-denied"
-          ? "Ye account admin nahi hai. Rules me sahi UID check karo."
-          : "Load nahi hua. Internet check karo.", "err");
-      }
-    }
-
-    function daysLeft(u) {
-      if (u.plan !== "active" || !u.expiresAt) return null;
-      const ms = u.expiresAt.toMillis() - Date.now();
-      return ms > 0 ? Math.ceil(ms / DAY) : 0;
-    }
-
-    function render() {
-      const term = $("search").value.trim().toLowerCase();
-      const list = $("list");
-      list.textContent = "";
-      const shown = users.filter((u) =>
-        !term || (u.name || "").toLowerCase().includes(term) || String(u.phone || "").includes(term));
-      $("count").textContent = shown.length;
-
-      shown.forEach((u) => {
-        const left = daysLeft(u);
-        const active = left !== null && left > 0;
-
-        const row = document.createElement("div");
-        row.className = "row";
-
-        const title = document.createElement("div");
-        const name = document.createElement("b");
-        name.textContent = u.name || "(naam nahi)";
-        const badge = document.createElement("span");
-        badge.className = "badge " + (active ? "on" : "off");
-        badge.textContent = active ? "Active" : (u.plan === "active" ? "Expired" : "Inactive");
-        title.append(name, badge);
-
-        const meta = document.createElement("div");
-        meta.className = "meta";
-        const exp = u.expiresAt ? u.expiresAt.toDate().toLocaleDateString("en-IN") : "-";
-        meta.textContent = `${u.phone || ""} | ${u.state || ""} | Points: ${u.points || 0}` +
-          ` | Expiry: ${exp}` + (active ? ` (${left} din baaki)` : "") +
-          ` | Code: ${u.referralCode || "-"}`;
-
-        const acts = document.createElement("div");
-        acts.className = "acts";
-        const b1 = document.createElement("button");
-        b1.className = "a";
-        b1.textContent = active ? "30 din aur (abse)" : "Activate 30 din";
-        b1.onclick = () => activate(u, b1);
-        const b2 = document.createElement("button");
-        b2.className = "e";
-        b2.textContent = "Expire abhi";
-        b2.onclick = () => expire(u, b2);
-        acts.append(b1, b2);
-
-        row.append(title, meta, acts);
-        list.appendChild(row);
-      });
-
-      if (!shown.length) {
-        const empty = document.createElement("div");
-        empty.className = "meta";
-        empty.textContent = "Koi user nahi mila.";
-        list.appendChild(empty);
-      }
-    }
-
-    async function activate(u, btn) {
-      if (!confirm(`${u.name} ko aaj se 30 din ke liye activate karein?`)) return;
-      btn.disabled = true;
-      try {
-        await updateDoc(doc(db, "users", u.id), {
-          plan: "active",
-          startAt: Timestamp.now(),
-          expiresAt: Timestamp.fromMillis(Date.now() + 30 * DAY)
-        });
-        say("Activate ho gaya.", "ok");
-        await loadUsers();
-      } catch (err) { say("Activate nahi hua.", "err"); btn.disabled = false; }
-    }
-
-    async function expire(u, btn) {
-      if (!confirm(`${u.name} ka plan abhi band karein?`)) return;
-      btn.disabled = true;
-      try {
-        await updateDoc(doc(db, "users", u.id), { plan: "expired", expiresAt: Timestamp.now() });
-        say("Plan band kar diya.", "ok");
-        await loadUsers();
-      } catch (err) { say("Expire nahi hua.", "err"); btn.disabled = false; }
-    }
-
-    $("search").addEventListener("input", render);
-  </script>
+  <script type="module" src="admin.js"></script>
 </body>
 </html>
