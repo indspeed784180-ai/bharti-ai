@@ -1,22 +1,22 @@
 <!DOCTYPE html>
-<html lang="hi">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Bharti AI - SSC Daily Exam</title>
+  <title>Bharti AI - Daily SSC Exam Practice</title>
   <link rel="stylesheet" href="css/style.css">
 </head>
-<body>
+<body class="center">
   <div class="wrap">
     <div class="brand">
       <h1>BHARTI <span>AI</span></h1>
-      <p>Roz ka SSC exam. 30 din. Har din naya paper.</p>
+      <p>One new SSC-pattern exam every day. 30 days. Real ranking.</p>
     </div>
 
     <div class="card">
       <div class="tabs">
-        <button class="tab active" id="tabLogin" type="button">Login</button>
-        <button class="tab" id="tabSignup" type="button">Naya Account</button>
+        <button class="tab active" id="tabLogin" type="button">Log in</button>
+        <button class="tab" id="tabSignup" type="button">Sign up</button>
       </div>
 
       <form id="loginForm">
@@ -24,28 +24,30 @@
         <input id="lPhone" type="tel" inputmode="numeric" maxlength="10" autocomplete="username" required>
         <label for="lPass">Password</label>
         <input id="lPass" type="password" autocomplete="current-password" required>
-        <button class="btn" type="submit">Login</button>
+        <button class="btn" type="submit">Log in</button>
       </form>
 
       <form id="signupForm" class="hidden">
-        <label for="sName">Naam</label>
+        <label for="sName">Full name</label>
         <input id="sName" type="text" maxlength="60" autocomplete="name" required>
         <label for="sPhone">Mobile number</label>
         <input id="sPhone" type="tel" inputmode="numeric" maxlength="10" autocomplete="username" required>
-        <label for="sState">Aapka State</label>
+        <label for="sState">Your state</label>
         <select id="sState" required>
-          <option value="">State chuno</option>
+          <option value="">Select your state</option>
         </select>
-        <div class="hint">Isi state ke hisaab se state-level questions aayenge.</div>
+        <div class="hint">You will get questions from your state along with the common syllabus.</div>
         <label for="sPass">Password</label>
         <input id="sPass" type="password" minlength="6" autocomplete="new-password" required>
-        <label for="sRef">Referral code (agar hai)</label>
+        <label for="sRef">Referral code (optional)</label>
         <input id="sRef" type="text" maxlength="10" autocapitalize="characters">
-        <button class="btn" type="submit">Account banao</button>
+        <button class="btn" type="submit">Create account</button>
       </form>
 
       <div class="msg" id="msg" role="status"></div>
     </div>
+
+    <p class="muted small" style="text-align:center">Daily mock exams &bull; Negative marking &bull; Detailed results &bull; Friends leaderboard</p>
   </div>
 
   <script type="module">
@@ -56,16 +58,11 @@
     const msg = $("msg");
     const say = (text, kind) => { msg.textContent = text; msg.className = "msg " + (kind || ""); };
 
-    // State list bharo
     STATES.forEach((s) => {
       const o = document.createElement("option");
       o.value = s; o.textContent = s;
       $("sState").appendChild(o);
     });
-
-    // URL se referral code: index.html?ref=DLXXXXXX
-    const ref = new URLSearchParams(location.search).get("ref");
-    if (ref) { $("sRef").value = ref.toUpperCase(); showTab("signup"); }
 
     function showTab(which) {
       const isLogin = which === "login";
@@ -78,26 +75,28 @@
     $("tabLogin").onclick = () => showTab("login");
     $("tabSignup").onclick = () => showTab("signup");
 
-    // Pehle se login hai to seedha dashboard
-    let busy = false; // login/signup chal raha ho to beech me redirect na ho
+    // Referral link: index.html?ref=BAXXXXXX
+    const ref = new URLSearchParams(location.search).get("ref");
+    if (ref) { $("sRef").value = ref.toUpperCase(); showTab("signup"); }
+
+    let busy = false; // do not redirect in the middle of login or signup
     onAuthStateChanged(auth, (u) => { if (u && !busy) location.href = "dashboard.html"; });
 
     $("loginForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const btn = e.submitter; btn.disabled = true; busy = true; say("Login ho raha hai...");
+      const btn = e.submitter; btn.disabled = true; busy = true; say("Logging in...");
       try {
         await login($("lPhone").value, $("lPass").value);
-        say("Login ho gaya!", "ok");
         location.href = "dashboard.html";
       } catch (err) {
-        say(err.message && err.code === "custom" ? err.message : friendlyError(err), "err");
+        say(friendlyError(err), "err");
         btn.disabled = false; busy = false;
       }
     });
 
     $("signupForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const btn = e.submitter; btn.disabled = true; busy = true; say("Account ban raha hai...");
+      const btn = e.submitter; btn.disabled = true; busy = true; say("Creating your account...");
       try {
         await signup({
           name: $("sName").value,
@@ -106,10 +105,9 @@
           state: $("sState").value,
           refCode: $("sRef").value
         });
-        say("Account ban gaya!", "ok");
         location.href = "dashboard.html";
       } catch (err) {
-        say(err.message && err.code === "custom" ? err.message : friendlyError(err), "err");
+        say(friendlyError(err), "err");
         btn.disabled = false; busy = false;
       }
     });
