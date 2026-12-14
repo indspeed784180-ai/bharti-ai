@@ -1,19 +1,26 @@
-# BHARTI AI — 6-file starter
+# Bharti AI
 
-## Files
-- `index.html` — single-page login/register/dashboard shell
-- `style.css` — responsive dark navy and gold design
-- `js/firebase.js` — Firebase initialization
-- `js/app.js` — Firebase email/password authentication and basic profile creation
-- `firestore.rules` — secure default rules starter
-- `README.md` — setup notes
+SSC daily exam app. Firebase (Auth + Firestore) + static hosting, free Spark plan.
 
-## GitHub upload
-Extract this ZIP and upload all files while preserving paths. Keep `js/app.js` and `js/firebase.js` inside the `js` folder. `index.html`, `style.css`, `firestore.rules`, and `README.md` stay in the repository root.
+## Setup (ek baar)
 
-## Important limitations
-This is only an initial authentication/dashboard starter. It does NOT yet include verified previous-year questions, daily exam scheduling, secure server-side scoring, retries/pass gating, points, leaderboard, referral tracking, premium activation/30-day expiry, or a working admin panel.
+1. Firebase Console > Build > **Authentication** > Sign-in method > **Email/Password** ON.
+2. Build > **Firestore Database** > Create database (production mode).
+3. Project settings > Your apps > Web app banao > `firebaseConfig` copy karke `js/firebase-config.js` me paste karo.
+4. Pehle khud ek account banao (app me signup). Phir Authentication > Users se apna **UID** copy karo.
+5. `firestore.rules` me `PASTE_ADMIN_UID_HERE` ki jagah apna UID daalo.
+6. Rules deploy: Firebase Console > Firestore > Rules me paste karke Publish, ya `firebase deploy --only firestore:rules`.
+7. Hosting: `firebase deploy --only hosting` (private GitHub repo ke saath chalta hai), ya GitHub Pages (iske liye repo public chahiye).
+8. Authentication > Settings > Authorized domains me apna hosting domain add karo.
 
-Do not publish paid access or run real exams using this starter. Secure exam scoring, premium dates, points, and admin actions must be implemented on a trusted backend. The admin custom claim (`admin: true`) must be assigned securely with Firebase Admin SDK; never trust a frontend email check. Do not make Firestore rules public to make the app appear to work.
+## Login kaise kaam karta hai
 
-Use Firebase Authentication Email/Password, and deploy the site through a static host that serves ES modules over HTTPS (not by opening the HTML file directly).
+User name + mobile + password daalta hai. Andar se mobile ko `number@bhartiai.app` email bana kar Firebase Email/Password login use hota hai. SMS/OTP ka kharcha nahi.
+
+## Abhi bane files
+
+- `firestore.rules`, `index.html` (login/signup), `js/auth.js`, `js/firebase-config.js`, `css/style.css`, `firebase.json`
+
+## Agle steps
+
+dashboard, exam, result, subscribe, refer, leaderboard, admin panel.

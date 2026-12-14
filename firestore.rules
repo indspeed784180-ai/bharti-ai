@@ -1,29 +1,117 @@
 rules_version = '2';
+
+// BHARTI AI - Firestore security rules
+// IMPORTANT: Deploy karne se pehle ADMIN_UID apna Firebase Auth UID se badlo.
+// (Firebase Console > Authentication > Users > apna UID copy karo)
+
 service cloud.firestore {
   match /databases/{database}/documents {
-    function signedIn() { return request.auth != null; }
-    function isAdmin() {
-      return signedIn() && request.auth.token.admin == true;
+
+    // ---------- Helper functions ----------
+    function signedIn() {
+      return request.auth != null;
     }
 
+    function isAdmin() {
+      return signedIn() && request.auth.uid == 'PASTE_ADMIN_UID_HERE';
+    }
+
+    function userDoc(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data;
+    }
+
+    // Subscription active hai aur expire nahi hui (server time se check)
+    function isPremium() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && userDoc(request.auth.uid).plan == 'active'
+        && userDoc(request.auth.uid).expiresAt > request.time;
+    }
+
+    // ---------- Users ----------
     match /users/{uid} {
+      // Apna profile, admin, ya referral ke liye basic info padh sakte hain
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin()
+                  || resource.data.referredBy == request.auth.uid);
+
+      // Signup: user sirf apna doc bana sakta hai, aur plan/points/expiry khud set nahi kar sakta
       allow create: if signedIn()
         && request.auth.uid == uid
-        && request.resource.data.points == 0;
-      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+        && request.resource.data.plan == 'none'
+        && request.resource.data.points == 0
+        && request.resource.data.keys().hasOnly([
+             'name', 'phone', 'state', 'plan', 'points', 'expiresAt',
+             'startAt', 'referralCode', 'referredBy', 'createdAt'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() <= 60
+        && request.resource.data.state is string;
+
+      // User sirf name/state badal sakta hai. Plan, expiry, points sirf admin.
+      allow update: if isAdmin()
+        || (signedIn() && request.auth.uid == uid
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['name', 'state']));
+
+      allow delete: if isAdmin();
+    }
+
+    // ---------- Referral codes (code -> uid lookup) ----------
+    match /referralCodes/{code} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid;
       allow update, delete: if isAdmin();
     }
 
-    // Exam content and result writes must be handled by a trusted backend.
+    // ---------- Exams (questions, bina correct answer ke) ----------
+    // Sirf premium user, aur exam ka open time aa gaya ho tabhi
     match /exams/{examId} {
-      allow read: if signedIn() && resource.data.published == true;
-      allow create, update, delete: if isAdmin();
-    }
-    match /results/{resultId} {
-      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow read: if isAdmin()
+        || (isPremium() && resource.data.opensAt <= request.time);
       allow write: if isAdmin();
     }
 
+    // ---------- Answers (sahi jawab) ----------
+    // Exam band hone ke baad hi khulenge, taki exam ke beech me pata na chale
+    match /answers/{examId} {
+      allow read: if isAdmin()
+        || (isPremium()
+            && get(/databases/$(database)/documents/exams/$(examId)).data.closesAt <= request.time);
+      allow write: if isAdmin();
+    }
+
+    // ---------- Attempts (user ke diye jawab) ----------
+    // ID format: {uid}_{examId}. User ek exam sirf ek baar submit kar sakta hai.
+    match /attempts/{attemptId} {
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.uid == request.auth.uid);
+
+      allow create: if isPremium()
+        && request.resource.data.uid == request.auth.uid
+        && attemptId == request.auth.uid + '_' + request.resource.data.examId
+        && request.resource.data.submittedAt == request.time
+        && request.resource.data.submittedAt
+             < get(/databases/$(database)/documents/exams/$(request.resource.data.examId)).data.closesAt
+        && !('score' in request.resource.data)
+        && !('passed' in request.resource.data);
+
+      // Score/pass sirf admin (ya baad me Cloud Function) set karega
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // ---------- Scores (leaderboard ke liye) ----------
+    // Sirf admin likhega, taki koi fake score na daal sake
+    match /scores/{scoreId} {
+      allow read: if signedIn()
+        && (isAdmin()
+            || resource.data.uid == request.auth.uid
+            || userDoc(resource.data.uid).referredBy == request.auth.uid);
+      allow write: if isAdmin();
+    }
+
+    // Baaki sab band
     match /{document=**} {
       allow read, write: if false;
     }
