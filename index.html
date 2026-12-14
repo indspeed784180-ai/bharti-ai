@@ -79,23 +79,25 @@
     $("tabSignup").onclick = () => showTab("signup");
 
     // Pehle se login hai to seedha dashboard
-    onAuthStateChanged(auth, (u) => { if (u) location.href = "dashboard.html"; });
+    let busy = false; // login/signup chal raha ho to beech me redirect na ho
+    onAuthStateChanged(auth, (u) => { if (u && !busy) location.href = "dashboard.html"; });
 
     $("loginForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const btn = e.submitter; btn.disabled = true; say("Login ho raha hai...");
+      const btn = e.submitter; btn.disabled = true; busy = true; say("Login ho raha hai...");
       try {
         await login($("lPhone").value, $("lPass").value);
         say("Login ho gaya!", "ok");
+        location.href = "dashboard.html";
       } catch (err) {
         say(err.message && err.code === "custom" ? err.message : friendlyError(err), "err");
-        btn.disabled = false;
+        btn.disabled = false; busy = false;
       }
     });
 
     $("signupForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const btn = e.submitter; btn.disabled = true; say("Account ban raha hai...");
+      const btn = e.submitter; btn.disabled = true; busy = true; say("Account ban raha hai...");
       try {
         await signup({
           name: $("sName").value,
@@ -105,9 +107,10 @@
           refCode: $("sRef").value
         });
         say("Account ban gaya!", "ok");
+        location.href = "dashboard.html";
       } catch (err) {
         say(err.message && err.code === "custom" ? err.message : friendlyError(err), "err");
-        btn.disabled = false;
+        btn.disabled = false; busy = false;
       }
     });
   </script>

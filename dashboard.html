@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bharti AI - Dashboard</title>
+  <link rel="stylesheet" href="css/style.css">
+  <style>
+    .row { padding: 10px 0; border-bottom: 1px solid var(--line); }
+    .row:last-of-type { border-bottom: 0; }
+    .k { color: var(--muted); font-size: 13px; }
+    .v { font-size: 17px; margin-top: 2px; word-break: break-all; }
+    .tag { display: inline-block; padding: 3px 10px; border-radius: 99px; font-size: 13px; font-weight: 600; }
+    .on { background: #1d4d3b; color: var(--ok); }
+    .off { background: #3a2a2a; color: var(--danger); }
+    .note { margin-top: 14px; font-size: 14px; color: var(--muted); line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="brand">
+      <h1>BHARTI <span>AI</span></h1>
+      <p id="hello">Load ho raha hai...</p>
+    </div>
+
+    <div class="card">
+      <div class="row"><div class="k">Plan</div><div class="v" id="plan">-</div></div>
+      <div class="row"><div class="k">Expiry</div><div class="v" id="expiry">-</div></div>
+      <div class="row"><div class="k">State</div><div class="v" id="state">-</div></div>
+      <div class="row"><div class="k">Points</div><div class="v" id="points">0</div></div>
+      <div class="row"><div class="k">Aapka referral code</div><div class="v" id="code">-</div></div>
+      <div class="note" id="note"></div>
+      <button class="btn" id="logoutBtn" type="button">Logout</button>
+    </div>
+  </div>
+
+  <script type="module">
+    import { requireLogin, isPremiumActive, logout } from "./js/auth.js";
+
+    const $ = (id) => document.getElementById(id);
+
+    requireLogin((user, p) => {
+      if (!p) {
+        $("hello").textContent = "Profile nahi mila. Logout karke dobara account banao.";
+        return;
+      }
+      $("hello").textContent = "Namaste, " + p.name;
+      $("state").textContent = p.state || "-";
+      $("points").textContent = p.points || 0;
+      $("code").textContent = p.referralCode || "-";
+
+      const active = isPremiumActive(p);
+      const tag = document.createElement("span");
+      tag.className = "tag " + (active ? "on" : "off");
+      tag.textContent = active ? "Active" : "Inactive";
+      $("plan").appendChild(tag);
+
+      if (active) {
+        const d = p.expiresAt.toDate();
+        const left = Math.ceil((d - new Date()) / 86400000);
+        $("expiry").textContent = d.toLocaleDateString("en-IN") + " (" + left + " din baaki)";
+        $("note").textContent = "Roz ka exam yahan aayega. Ye page abhi shuruaati hai.";
+      } else {
+        $("expiry").textContent = "-";
+        $("note").textContent = "Subscription ke liye admin se contact karo. Activate hone ke baad exam khulenge.";
+      }
+    });
+
+    $("logoutBtn").onclick = async () => { await logout(); location.href = "index.html"; };
+  </script>
+</body>
+</html>
