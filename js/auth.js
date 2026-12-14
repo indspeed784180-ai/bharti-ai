@@ -9,7 +9,7 @@ import {
   doc, getDoc, setDoc, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-const EMAIL_DOMAIN = "bhartiai.app"; // asli email nahi, sirf login ID banane ke liye
+const EMAIL_DOMAIN = "bhartiai.app"; // not a real email, only used to build a login ID from the phone number
 
 export const STATES = [
   "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh", "Goa",
@@ -24,45 +24,46 @@ const phoneToEmail = (phone) => `${phone}@${EMAIL_DOMAIN}`;
 const cleanPhone = (p) => String(p || "").replace(/\D/g, "");
 
 function makeCode() {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // confusing letters hata diye
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no look-alike characters
   let c = "BA";
   for (let i = 0; i < 6; i++) c += chars[Math.floor(Math.random() * chars.length)];
   return c;
 }
 
 export function friendlyError(err) {
+  if (err && err.code === "custom") return err.message;
   const code = err && err.code ? err.code : "";
   const map = {
-    "auth/email-already-in-use": "Ye number pehle se registered hai. Login karo.",
-    "auth/invalid-credential": "Number ya password galat hai.",
-    "auth/wrong-password": "Password galat hai.",
-    "auth/user-not-found": "Ye number registered nahi hai.",
-    "auth/weak-password": "Password kam se kam 6 character ka rakho.",
-    "auth/too-many-requests": "Bahut try ho gaye. Thodi der baad try karo.",
-    "auth/network-request-failed": "Internet check karo.",
-    "permission-denied": "Permission nahi mili. Admin se contact karo."
+    "auth/email-already-in-use": "This mobile number is already registered. Please log in.",
+    "auth/invalid-credential": "Incorrect mobile number or password.",
+    "auth/wrong-password": "Incorrect password.",
+    "auth/user-not-found": "This mobile number is not registered.",
+    "auth/weak-password": "Password must be at least 6 characters.",
+    "auth/too-many-requests": "Too many attempts. Please try again later.",
+    "auth/network-request-failed": "Network error. Please check your internet connection.",
+    "permission-denied": "Permission denied. Please contact support."
   };
-  return map[code] || "Kuch gadbad hui. Dobara try karo.";
+  return map[code] || "Something went wrong. Please try again.";
 }
 
 export async function signup({ name, phone, password, state, refCode }) {
   phone = cleanPhone(phone);
   name = String(name || "").trim();
-  if (name.length < 2) throw { code: "custom", message: "Naam likho." };
-  if (!/^[6-9]\d{9}$/.test(phone)) throw { code: "custom", message: "10 digit ka sahi mobile number daalo." };
-  if (!state) throw { code: "custom", message: "Apna state chuno." };
+  if (name.length < 2) throw { code: "custom", message: "Please enter your name." };
+  if (!/^[6-9]\d{9}$/.test(phone)) throw { code: "custom", message: "Enter a valid 10-digit mobile number." };
+  if (!state) throw { code: "custom", message: "Please select your state." };
 
   const cred = await createUserWithEmailAndPassword(auth, phoneToEmail(phone), password);
   const uid = cred.user.uid;
 
-  // Referral code se dost ki uid dhundo (agar diya ho)
+  // Find the friend who referred this user (optional)
   let referredBy = null;
   refCode = String(refCode || "").trim().toUpperCase();
   if (refCode) {
     try {
       const snap = await getDoc(doc(db, "referralCodes", refCode));
       if (snap.exists() && snap.data().uid !== uid) referredBy = snap.data().uid;
-    } catch (e) { /* galat code ho to ignore, signup na rokein */ }
+    } catch (e) { /* an invalid code should not block signup */ }
   }
 
   const myCode = makeCode();
@@ -71,17 +72,28 @@ export async function signup({ name, phone, password, state, refCode }) {
       name,
       phone,
       state,
-      plan: "none",        // admin 'active' karega
+      examTime: "18:00",
+      plan: "none",
       points: 0,
-      expiresAt: null,     // admin 30 din ke liye set karega
+      expiresAt: null,
       startAt: null,
       referralCode: myCode,
       referredBy,
       createdAt: serverTimestamp()
     });
     await setDoc(doc(db, "referralCodes", myCode), { uid });
+    // Public leaderboard card: first name only, never the phone number
+    await setDoc(doc(db, "board", uid), {
+      name: name.split(/\s+/)[0],
+      state,
+      referrerUid: referredBy,
+      points: 0,
+      daysPassed: 0,
+      days: {},
+      updatedAt: serverTimestamp()
+    });
   } catch (e) {
-    // Profile save nahi hua: adhoora account hata do taaki dobara signup ho sake
+    // Profile could not be saved: remove the half-created account so signup can be retried
     try { await cred.user.delete(); } catch (_) {}
     throw e;
   }
@@ -90,7 +102,7 @@ export async function signup({ name, phone, password, state, refCode }) {
 
 export async function login(phone, password) {
   phone = cleanPhone(phone);
-  if (!/^[6-9]\d{9}$/.test(phone)) throw { code: "custom", message: "10 digit ka sahi mobile number daalo." };
+  if (!/^[6-9]\d{9}$/.test(phone)) throw { code: "custom", message: "Enter a valid 10-digit mobile number." };
   const cred = await signInWithEmailAndPassword(auth, phoneToEmail(phone), password);
   return cred.user;
 }
@@ -104,7 +116,7 @@ export async function getProfile(uid) {
   return snap.exists() ? snap.data() : null;
 }
 
-// Page guard: login nahi hai to index.html par bhejo
+// Page guard: sends the visitor to the login page if not signed in
 export function requireLogin(callback) {
   onAuthStateChanged(auth, async (user) => {
     if (!user) { location.href = "index.html"; return; }
@@ -113,7 +125,7 @@ export function requireLogin(callback) {
   });
 }
 
-// Subscription abhi chal rahi hai ya nahi (UI ke liye; asli check rules me hai)
+// For display only. The real check is in firestore.rules
 export function isPremiumActive(profile) {
   if (!profile || profile.plan !== "active" || !profile.expiresAt) return false;
   return profile.expiresAt.toDate() > new Date();
