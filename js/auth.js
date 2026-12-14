@@ -66,19 +66,25 @@ export async function signup({ name, phone, password, state, refCode }) {
   }
 
   const myCode = makeCode();
-  await setDoc(doc(db, "users", uid), {
-    name,
-    phone,
-    state,
-    plan: "none",        // admin 'active' karega
-    points: 0,
-    expiresAt: null,     // admin 30 din ke liye set karega
-    startAt: null,
-    referralCode: myCode,
-    referredBy,
-    createdAt: serverTimestamp()
-  });
-  await setDoc(doc(db, "referralCodes", myCode), { uid });
+  try {
+    await setDoc(doc(db, "users", uid), {
+      name,
+      phone,
+      state,
+      plan: "none",        // admin 'active' karega
+      points: 0,
+      expiresAt: null,     // admin 30 din ke liye set karega
+      startAt: null,
+      referralCode: myCode,
+      referredBy,
+      createdAt: serverTimestamp()
+    });
+    await setDoc(doc(db, "referralCodes", myCode), { uid });
+  } catch (e) {
+    // Profile save nahi hua: adhoora account hata do taaki dobara signup ho sake
+    try { await cred.user.delete(); } catch (_) {}
+    throw e;
+  }
   return cred.user;
 }
 
