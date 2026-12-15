@@ -137,7 +137,7 @@ export function hashStr(s) {
   return (h ^ (h >>> 16)) >>> 0;
 }
 
-function seededRandom(seed) {
+export function seededRandom(seed) {
   let a = hashStr(seed);
   return () => {
     a |= 0; a = (a + 0x6d2b79f5) | 0;

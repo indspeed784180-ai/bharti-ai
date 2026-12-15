@@ -1,8 +1,8 @@
 // Practice by subject, Daily quiz + current affairs, and the free Demo exam.
 // One page, three modes: practice.html?m=practice | daily | demo
 import { requireLogin, isPremiumActive } from "./auth.js";
-import { db, doc, getDoc, getDocs, collection, query, where, orderBy, limit } from "./fb.js";
-import { optionOrder } from "./logic.js";
+import { db, doc, getDoc } from "./fb.js";
+import { optionOrder, hashStr, seededRandom } from "./logic.js";
 import { esc } from "./ui.js";
 
 const screen = document.getElementById("screen");
@@ -102,21 +102,47 @@ function runQuiz({ title, qs, feedback, marks, onDone }) {
   draw();
 }
 
+// ---------------------------------------------------------------- question bank access
+// The bank is stored in chunks (about 250 questions per document) so it can hold thousands of questions.
+// A session reads only the 1-3 chunks it needs, which also keeps Firebase reads low.
+async function bankIndex() {
+  const s = await getDoc(doc(db, "practiceBank", "_index"));
+  return s.exists() ? s.data().subjects || {} : {};
+}
+const readChunk = async (sub, c) => {
+  const s = await getDoc(doc(db, "practiceBank", `${sub.slug}_${c}`));
+  return s.exists() ? s.data().questions || [] : [];
+};
+const SEEN_KEY = () => "bharti_seen_" + U.uid;
+const loadSeen = () => { try { return new Set(JSON.parse(localStorage.getItem(SEEN_KEY()) || "[]")); } catch (e) { return new Set(); } };
+const saveSeen = (set) => { try { localStorage.setItem(SEEN_KEY(), JSON.stringify([...set].slice(-4000))); } catch (e) { /* ignore */ } };
+const eligible = (q) => q.state === "ALL" || q.state === P.state;
+
+// random questions of one subject, preferring ones this user has not seen lately
+async function pickFromSubject(name, sub, need, seen) {
+  const order = shuffle(Array.from({ length: sub.chunks }, (_, i) => i + 1));
+  const fresh = [], used = [];
+  for (const c of order) {
+    const list = shuffle((await readChunk(sub, c)).filter(eligible));
+    list.forEach((q) => (seen.has(q.id) ? used : fresh).push({ ...q, subject: name }));
+    if (fresh.length >= need) break;
+  }
+  return [...fresh, ...used].slice(0, need);
+}
+
 // ---------------------------------------------------------------- practice by subject
 async function practice() {
-  const snap = await getDocs(collection(db, "practiceBank"));
-  const banks = snap.docs.map((d) => d.data()).filter((b) => b.subject && (b.questions || []).length);
-  const usable = (b) => b.questions.filter((q) => q.state === "ALL" || q.state === P.state);
-  if (!banks.length) { screen.innerHTML = top() + '<div class="card">No practice questions are available yet. Please check back soon.</div>'; return; }
+  const index = await bankIndex();
+  const names = Object.keys(index);
+  if (!names.length) { screen.innerHTML = top() + '<div class="card">No practice questions are available yet. Please check back soon.</div>'; return; }
   let subj = "*", n = 10;
-  const all = banks.reduce((a, b) => a + usable(b).length, 0);
   function setup() {
     screen.innerHTML = `${top()}<div class="page-title">Practice by subject</div>
-      <div class="card"><p class="sub">Pick a subject and the number of questions. You see the right answer and the explanation straight after each question. Practice does not affect your points.</p>
+      <div class="card"><p class="sub">Pick a subject and the number of questions. You see the right answer and the explanation straight after each question. You get fresh questions every time. Practice does not affect your points.</p>
         <label>Subject</label>
         <div class="chips" id="subj">
-          <button data-s="*" class="${subj === "*" ? "on" : ""}">All subjects <em>${all}</em></button>
-          ${banks.map((b) => `<button data-s="${esc(b.subject)}" class="${subj === b.subject ? "on" : ""}">${esc(b.subject)} <em>${usable(b).length}</em></button>`).join("")}
+          <button data-s="*" class="${subj === "*" ? "on" : ""}">All subjects</button>
+          ${names.map((s) => `<button data-s="${esc(s)}" class="${subj === s ? "on" : ""}">${esc(s)}</button>`).join("")}
         </div>
         <label>Number of questions</label>
         <div class="chips" id="cnt">${[10, 20, 30, 50].map((x) => `<button data-n="${x}" class="${n === x ? "on" : ""}">${x}</button>`).join("")}</div>
@@ -125,35 +151,59 @@ async function practice() {
     document.getElementById("cnt").onclick = (e) => { const b = e.target.closest("button"); if (b) { n = Number(b.dataset.n); setup(); } };
     document.getElementById("go").onclick = start;
   }
-  function start() {
-    const pool = shuffle(banks.filter((b) => subj === "*" || b.subject === subj).flatMap((b) => usable(b).map((q) => ({ ...q, subject: b.subject }))));
-    const qs = pool.slice(0, n);
-    if (!qs.length) { screen.innerHTML = top() + '<div class="card">No questions found for this choice.</div>'; return; }
-    runQuiz({
-      title: "Practice", qs, feedback: true,
-      onDone: ({ after }) => {
-        after.innerHTML = '<button class="btn" id="again">Practice again</button><a class="btn ghost" href="dashboard.html">Back to home</a>';
-        document.getElementById("again").onclick = setup;
-      }
-    });
+  async function start() {
+    const btn = document.getElementById("go"); btn.disabled = true; btn.textContent = "Preparing questions...";
+    try {
+      const seen = loadSeen();
+      const chosen = subj === "*" ? names : [subj];
+      const per = Math.ceil(n / chosen.length);
+      const parts = await Promise.all(chosen.map((s) => pickFromSubject(s, index[s], per, seen)));
+      const qs = shuffle(parts.flat()).slice(0, n);
+      if (!qs.length) { screen.innerHTML = top() + '<div class="card">No questions found for this choice.</div>'; return; }
+      qs.forEach((q) => seen.add(q.id)); saveSeen(seen);
+      runQuiz({
+        title: "Practice", qs, feedback: true,
+        onDone: ({ after }) => {
+          after.innerHTML = '<button class="btn" id="again">Practice again</button><a class="btn ghost" href="dashboard.html">Back to home</a>';
+          document.getElementById("again").onclick = setup;
+        }
+      });
+    } catch (e) { btn.disabled = false; btn.textContent = "Start practice"; alert("Could not load the questions. Please try again."); }
   }
   setup();
 }
 
 // ---------------------------------------------------------------- daily quiz + current affairs
+// 5 questions picked automatically from the bank. The pick is seeded by the date, so everyone gets the same
+// quiz on a given day and it changes every day. A quiz typed by hand for a date (daily/{date}.quiz) wins.
+const DAILY_MIX = [["General Awareness", 2], ["Quantitative Aptitude", 1], ["General Intelligence and Reasoning", 1], ["English Comprehension", 1]];
+async function autoQuiz(date, index) {
+  const names = Object.keys(index);
+  const qs = [];
+  for (const [want, k] of DAILY_MIX) {
+    const name = index[want] ? want : names[hashStr(date + want) % names.length];
+    if (!name) continue;
+    const sub = index[name];
+    const c = (hashStr(date + "|" + name) % sub.chunks) + 1;
+    const r = seededRandom(date + "|" + name + "|q");
+    const list = (await readChunk(sub, c)).filter((q) => q.state === "ALL").map((q) => ({ q, k: r() })).sort((a, b) => a.k - b.k).map((x) => x.q);
+    list.filter((q) => !qs.some((z) => z.id === q.id)).slice(0, k).forEach((q) => qs.push({ ...q, subject: name }));
+  }
+  return qs;
+}
+
 async function daily() {
   const today = istToday();
-  // newest quiz dated today or earlier (future days stay hidden)
-  const snap = await getDocs(query(collection(db, "daily"), where("date", "<=", today), orderBy("date", "desc"), limit(1)));
-  const d = snap.docs.length ? snap.docs[0].data() : null;
-  if (!d) { screen.innerHTML = top() + '<div class="card">Today\'s quiz is not published yet. Please check back soon.</div>'; return; }
-  const isToday = d.date === today;
-  const facts = (d.facts || []).map((f) => `<div class="item"><div>${esc(f)}</div></div>`).join("");
-  const qs = (d.quiz || []).map((q, i) => ({ ...q, id: q.id || "d" + i }));
+  const [index, dsnap] = await Promise.all([bankIndex(), getDoc(doc(db, "daily", today))]);
+  const dd = dsnap.exists() ? dsnap.data() : {};
+  let qs = (dd.quiz || []).map((q, i) => ({ ...q, id: q.id || "d" + i }));
+  if (!qs.length && Object.keys(index).length) qs = await autoQuiz(today, index);
+  const facts = (dd.facts || []).map((f) => `<div class="item"><div>${esc(f)}</div></div>`).join("");
+  if (!qs.length && !facts) { screen.innerHTML = top() + '<div class="card">Today\'s quiz is not ready yet. Please check back soon.</div>'; return; }
   screen.innerHTML = `${top()}<div class="page-title">Daily quiz</div>
-    <div class="muted small" style="margin:-8px 0 12px">${isToday ? "Today" : "Latest, " + esc(d.date)} &bull; ${esc(d.date)}</div>
+    <div class="muted small" style="margin:-8px 0 12px">Today &bull; ${esc(today)}</div>
     ${facts ? `<div class="card"><span class="chip info">CURRENT AFFAIRS</span><h3 style="margin-top:8px">Today's key points</h3>${facts}</div>` : ""}
-    ${qs.length ? `<div class="card"><h3>${qs.length}-question quick quiz</h3><p class="sub">Takes about 3 minutes. Instant answers with explanations.</p><button class="btn" id="go">Start quiz</button></div>` : ""}`;
+    ${qs.length ? `<div class="card"><h3>${qs.length}-question quick quiz</h3><p class="sub">Takes about 3 minutes. Instant answers with explanations. A new quiz every day.</p><button class="btn" id="go">Start quiz</button></div>` : ""}`;
   const go = document.getElementById("go");
   if (go) go.onclick = () => runQuiz({
     title: "Daily quiz", qs, feedback: true,
