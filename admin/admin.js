@@ -547,6 +547,11 @@ const toBank = (built) => built.questions.map((q, i) => ({
   id: "p" + (i + 1), subject: q.subject, state: q.state, text: q.text, options: q.options,
   answer: built.answers[q.id], explanation: built.explanations[q.id] || ""
 }));
+function whyNone(text, built, needed) {
+  const rows = parseCSV(text).length;
+  const first = built.errors[0] ? " First problem: " + built.errors[0] : "";
+  return `Found ${rows} row(s) and ${built.questions.length} valid question(s)${needed ? ", but " + needed + " are needed" : ""}.${first} Check that the file is the question bank CSV with 9 columns: subject, state, question, option A, B, C, D, correct, explanation.`;
+}
 async function readText(fileId, textId) {
   const f = $(fileId) && $(fileId).files[0];
   return f ? await f.text() : $(textId).value;
@@ -604,7 +609,7 @@ async function content() {
     const text = await readText("pbFile", "pbText");
     if (!text.trim()) return toast("Choose the CSV or paste it.", "err");
     const built = buildQuestions(parseCSV(text));
-    if (!built.questions.length) return toast("No valid questions found. Check the format.", "err");
+    if (!built.questions.length) return toast(whyNone(text, built), "err");
     const by = {};
     toBank(built).forEach((q) => { (by[q.subject] = by[q.subject] || []).push(q); });
     const lines = Object.entries(by).map(([s, l]) => `${s}: ${Math.min(l.length, 1200)}`);
@@ -663,7 +668,7 @@ async function content() {
     const date = $("dqDate").value, text = $("dqText").value;
     if (!date || !text.trim()) return toast("Choose a date and paste the questions.", "err");
     const built = buildQuestions(parseCSV(text));
-    if (!built.questions.length) return toast("No valid questions found.", "err");
+    if (!built.questions.length) return toast(whyNone(text, built), "err");
     try {
       const quiz = toBank(built).map((q, j) => ({ ...q, id: "d" + (j + 1) }));
       await setDoc(doc(db, "daily", date), { date, quiz, updatedAt: serverTimestamp() }, { merge: true });
@@ -677,7 +682,7 @@ async function content() {
     const built = buildQuestions(parseCSV(text));
     const pool = toBank(built).filter((q) => q.state === "ALL");
     const n = Math.min(50, Math.max(5, Number($("dmN").value) || 10));
-    if (pool.length < 5) return toast("At least 5 valid questions are needed.", "err");
+    if (pool.length < 5) return toast(whyNone(text, built, 5) + (built.questions.length >= 5 ? " Only questions with state ALL (or blank) are used for the demo." : ""), "err");
     // balanced pick: round-robin across subjects
     const by = {}; shuf(pool).forEach((q) => { (by[q.subject] = by[q.subject] || []).push(q); });
     const lists = Object.values(by), picked = [];
