@@ -315,4 +315,44 @@ async function viewAccount() {
     ${sub}${payHist}
     <div class="card"><h3>Profile and exam time</h3>
       <label for="pName">Name</label><input id="pName" maxlength="60" value="${esc(S.profile.name)}">
-      <label for="pState">State</label><select id="pState">${STATES.map((x) => `<option ${x === S.profile.state ? "selected" : ""}>${x}</option>`).join("")
+      <label for="pState">State</label><select id="pState">${STATES.map((x) => `<option ${x === S.profile.state ? "selected" : ""}>${x}</option>`).join("")}</select>
+      <label for="pTime">Daily exam time</label><input id="pTime" type="time" value="${esc(examTime())}">
+      <div class="hint">Your daily exam opens at this time. Each exam stays open for its full duration once you start it.</div>
+      <button class="btn" id="saveP">Save changes</button></div>
+    ${support}
+    <button class="btn ghost" id="lo">Log out</button>`;
+
+  $("lo").onclick = doLogout;
+  $("saveP").onclick = saveProfile;
+  if ($("cu")) $("cu").onclick = () => copyText(s.upiId);
+  if ($("paySend")) $("paySend").onclick = submitPayment;
+}
+
+async function saveProfile() {
+  const name = $("pName").value.trim();
+  const state = $("pState").value;
+  const t = $("pTime").value || "18:00";
+  if (name.length < 2) { toast("Please enter your name.", "err"); return; }
+  try {
+    await updateDoc(doc(db, "users", S.uid), { name, state, examTime: t });
+    try { await updateDoc(doc(db, "board", S.uid), { name: firstName(name), state }); } catch (e) { /* ignore */ }
+    S.profile = { ...S.profile, name, state, examTime: t };
+    toast("Saved", "ok");
+    render();
+  } catch (e) { toast("Could not save. Please try again.", "err"); }
+}
+
+async function submitPayment() {
+  const utr = $("utr").value.trim();
+  if (!/^[A-Za-z0-9]{6,30}$/.test(utr)) { toast("Enter a valid transaction ID (6-30 letters or digits).", "err"); return; }
+  const btn = $("paySend"); btn.disabled = true;
+  try {
+    await addDoc(collection(db, "payments"), {
+      uid: S.uid, name: S.profile.name, phone: S.profile.phone,
+      amount: price(), utr, status: "pending", createdAt: serverTimestamp()
+    });
+    S.payments = null;
+    toast("Submitted. We will activate your plan soon.", "ok");
+    viewAccount();
+  } catch (e) { toast("Could not submit. Please try again.", "err"); btn.disabled = false; }
+}
