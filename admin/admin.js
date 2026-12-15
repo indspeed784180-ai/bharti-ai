@@ -66,7 +66,7 @@ const money = (n) => "₹" + Number(n || 0).toLocaleString("en-IN");
 
 function draw() {
   $("tabs").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.t === A.tab));
-  ({ overview, users, payments, exams, settings })[A.tab]();
+  ({ overview, users, payments, exams, content, settings })[A.tab]();
 }
 
 // ------------------------------------------------------------ OVERVIEW
@@ -535,5 +535,159 @@ function settings() {
     };
     try { await setDoc(doc(db, "settings", "app"), data, { merge: true }); toast("Settings saved", "ok"); await loadAll(); }
     catch (e) { toast("Could not save.", "err"); }
+  };
+}
+
+
+// ------------------------------------------------------------ CONTENT (practice bank, daily quiz, demo)
+const slug = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const istToday = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+const shuf = (a) => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const toBank = (built) => built.questions.map((q, i) => ({
+  id: "p" + (i + 1), subject: q.subject, state: q.state, text: q.text, options: q.options,
+  answer: built.answers[q.id], explanation: built.explanations[q.id] || ""
+}));
+async function readText(fileId, textId) {
+  const f = $(fileId) && $(fileId).files[0];
+  return f ? await f.text() : $(textId).value;
+}
+async function loadBank() {
+  const snap = await getDocs(collection(db, "practiceBank"));
+  return snap.docs.map((d) => d.data());
+}
+
+async function content() {
+  $("content").innerHTML = '<div class="card muted">Loading...</div>';
+  let banks = [], demoDoc = null, dailyList = [];
+  try {
+    const [b, dm, dl] = await Promise.all([
+      loadBank(), getDoc(doc(db, "demo", "main")),
+      getDocs(query(collection(db, "daily"), orderBy("date", "desc"), limit(60)))
+    ]);
+    banks = b; demoDoc = dm.exists() ? dm.data() : null; dailyList = dl.docs.map((d) => d.data());
+  } catch (e) { /* show empty state */ }
+  const total = banks.reduce((a, b) => a + (b.questions || []).length, 0);
+  const t = istToday();
+  $("content").innerHTML = `
+    <div class="card"><h3>1. Practice question bank</h3>
+      <p class="sub">Subscribers use this for "Practice by subject". Upload the same question-bank CSV you use for exams. Subjects in the file replace the old questions of that subject.</p>
+      <div class="warnbox">${total ? banks.map((b) => `${esc(b.subject)}: <b>${(b.questions || []).length}</b>`).join(" &bull; ") : "No practice questions uploaded yet."}</div>
+      <label for="pbFile">CSV file</label><input id="pbFile" type="file" accept=".csv,text/csv">
+      <label for="pbText">Or paste CSV text</label><textarea id="pbText"></textarea>
+      <button class="btn" id="pbGo">Upload practice bank</button></div>
+
+    <div class="card"><h3>2. Daily quiz and current affairs</h3>
+      <p class="sub">Users see the quiz of today's date (or the latest one before it). Published days: <b>${dailyList.length}</b>${dailyList[0] ? `, latest ${esc(dailyList[0].date)}` : ""}.</p>
+      <h3 style="font-size:15px;margin-top:14px">Auto-create quizzes from the practice bank</h3>
+      <div class="grid2"><div><label for="adFrom">Start date</label><input id="adFrom" type="date" value="${t}"></div>
+        <div><label for="adDays">Number of days</label><input id="adDays" type="number" min="1" max="60" value="30"></div></div>
+      <p class="sub">Each day gets 5 questions: 2 General Awareness, 1 Quantitative, 1 Reasoning, 1 English. Facts you added are kept.</p>
+      <button class="btn" id="adGo">Auto-create daily quizzes</button>
+      <h3 style="font-size:15px;margin-top:18px">Add current affairs points</h3>
+      <p class="sub">One point per line, in this form: <b>2026-12-20 | Your fact text here</b></p>
+      <textarea id="cfText" placeholder="2026-12-20 | India launched ...&#10;2026-12-20 | The RBI announced ..."></textarea>
+      <button class="btn" id="cfGo">Save current affairs</button>
+      <h3 style="font-size:15px;margin-top:18px">Write one day's quiz by hand</h3>
+      <label for="dqDate">Date</label><input id="dqDate" type="date" value="${t}">
+      <label for="dqText">Questions (CSV, same format)</label><textarea id="dqText"></textarea>
+      <button class="btn ghost" id="dqGo">Save this day's quiz</button></div>
+
+    <div class="card"><h3>3. Free demo exam</h3>
+      <p class="sub">Shown to users who have not subscribed. After the result they see an "Unlock all 30 days" button. ${demoDoc ? `Current demo: <b>${(demoDoc.questions || []).length}</b> questions.` : "No demo yet."}</p>
+      <div class="grid2"><div><label for="dmTitle">Title</label><input id="dmTitle" value="${esc((demoDoc && demoDoc.title) || "SSC Demo Mock")}"></div>
+        <div><label for="dmN">Questions</label><input id="dmN" type="number" min="5" max="50" value="10"></div></div>
+      <label for="dmFile">CSV file (a big bank is fine, a random mix is picked)</label><input id="dmFile" type="file" accept=".csv,text/csv">
+      <label for="dmText">Or paste CSV text</label><textarea id="dmText"></textarea>
+      <button class="btn" id="dmGo">Save demo exam</button></div>`;
+
+  $("pbGo").onclick = async () => {
+    const text = await readText("pbFile", "pbText");
+    if (!text.trim()) return toast("Choose the CSV or paste it.", "err");
+    const built = buildQuestions(parseCSV(text));
+    if (!built.questions.length) return toast("No valid questions found. Check the format.", "err");
+    const by = {};
+    toBank(built).forEach((q) => { (by[q.subject] = by[q.subject] || []).push(q); });
+    const lines = Object.entries(by).map(([s, l]) => `${s}: ${Math.min(l.length, 1200)}`);
+    if (!confirm(`Upload to the practice bank?\n\n${lines.join("\n")}\n\n${built.errors.length ? built.errors.length + " row(s) skipped.\n" : ""}Existing questions of these subjects will be replaced.`)) return;
+    try {
+      const batch = writeBatch(db);
+      Object.entries(by).forEach(([s, l]) => batch.set(doc(db, "practiceBank", slug(s)), { subject: s, questions: l.slice(0, 1200), updatedAt: serverTimestamp() }));
+      await batch.commit(); toast("Practice bank uploaded", "ok"); content();
+    } catch (e) { toast("Upload failed. Try a smaller file.", "err"); }
+  };
+
+  $("adGo").onclick = async () => {
+    const from = $("adFrom").value, n = Math.min(60, Math.max(1, Number($("adDays").value) || 30));
+    if (!from) return toast("Choose a start date.", "err");
+    const bank = await loadBank();
+    if (!bank.length) return toast("Upload the practice bank first.", "err");
+    const by = Object.fromEntries(bank.map((b) => [b.subject, shuf(b.questions || [])]));
+    const mix = [["General Awareness", 2], ["Quantitative Aptitude", 1], ["General Intelligence and Reasoning", 1], ["English Comprehension", 1]];
+    const all = shuf(bank.flatMap((b) => (b.questions || []).map((q) => ({ ...q, subject: b.subject }))));
+    const ptr = {}; let ap = 0;
+    const take = (s) => {
+      const list = by[s];
+      if (list && list.length) { ptr[s] = ptr[s] || 0; const q = list[ptr[s] % list.length]; ptr[s]++; return { ...q, subject: s }; }
+      return all[ap++ % all.length];
+    };
+    if (!confirm(`Create ${n} daily quiz(es) starting ${from}? Quizzes on these dates will be replaced.`)) return;
+    try {
+      const batch = writeBatch(db);
+      const d0 = new Date(from + "T00:00:00Z");
+      for (let i = 0; i < n; i++) {
+        const date = new Date(d0.getTime() + i * DAY_MS).toISOString().slice(0, 10);
+        const quiz = []; mix.forEach(([s, c]) => { for (let k = 0; k < c; k++) quiz.push(take(s)); });
+        batch.set(doc(db, "daily", date), { date, quiz: quiz.map((q, j) => ({ id: "d" + (j + 1), subject: q.subject, text: q.text, options: q.options, answer: q.answer, explanation: q.explanation || "" })), updatedAt: serverTimestamp() }, { merge: true });
+      }
+      await batch.commit(); toast(`${n} daily quizzes created`, "ok"); content();
+    } catch (e) { toast("Could not create the quizzes.", "err"); }
+  };
+
+  $("cfGo").onclick = async () => {
+    const by = {}, bad = [];
+    $("cfText").value.split("\n").map((l) => l.trim()).filter(Boolean).forEach((l, i) => {
+      const m = l.match(/^(\d{4}-\d{2}-\d{2})\s*\|\s*(.+)$/);
+      if (!m) { bad.push(i + 1); return; }
+      (by[m[1]] = by[m[1]] || []).push(m[2]);
+    });
+    if (bad.length) return toast(`Line ${bad.join(", ")}: use  YYYY-MM-DD | text`, "err");
+    if (!Object.keys(by).length) return toast("Add at least one line.", "err");
+    try {
+      const batch = writeBatch(db);
+      Object.entries(by).forEach(([date, facts]) => batch.set(doc(db, "daily", date), { date, facts, updatedAt: serverTimestamp() }, { merge: true }));
+      await batch.commit(); toast("Current affairs saved", "ok"); content();
+    } catch (e) { toast("Could not save.", "err"); }
+  };
+
+  $("dqGo").onclick = async () => {
+    const date = $("dqDate").value, text = $("dqText").value;
+    if (!date || !text.trim()) return toast("Choose a date and paste the questions.", "err");
+    const built = buildQuestions(parseCSV(text));
+    if (!built.questions.length) return toast("No valid questions found.", "err");
+    try {
+      const quiz = toBank(built).map((q, j) => ({ ...q, id: "d" + (j + 1) }));
+      await setDoc(doc(db, "daily", date), { date, quiz, updatedAt: serverTimestamp() }, { merge: true });
+      toast("Quiz saved", "ok"); content();
+    } catch (e) { toast("Could not save.", "err"); }
+  };
+
+  $("dmGo").onclick = async () => {
+    const text = await readText("dmFile", "dmText");
+    if (!text.trim()) return toast("Choose the CSV or paste it.", "err");
+    const built = buildQuestions(parseCSV(text));
+    const pool = toBank(built).filter((q) => q.state === "ALL");
+    const n = Math.min(50, Math.max(5, Number($("dmN").value) || 10));
+    if (pool.length < 5) return toast("At least 5 valid questions are needed.", "err");
+    // balanced pick: round-robin across subjects
+    const by = {}; shuf(pool).forEach((q) => { (by[q.subject] = by[q.subject] || []).push(q); });
+    const lists = Object.values(by), picked = [];
+    for (let i = 0; picked.length < Math.min(n, pool.length); i++) lists.forEach((l) => { if (l[i] && picked.length < n) picked.push(l[i]); });
+    try {
+      await setDoc(doc(db, "demo", "main"), {
+        title: $("dmTitle").value.trim() || "SSC Demo Mock", marksCorrect: 2, negative: 0.5,
+        questions: picked.map((q, j) => ({ ...q, id: "m" + (j + 1) })), updatedAt: serverTimestamp()
+      });
+      toast(`Demo saved with ${picked.length} questions`, "ok"); content();
+    } catch (e) { toast("Could not save the demo.", "err"); }
   };
 }
