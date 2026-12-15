@@ -1,0 +1,185 @@
+// Practice by subject, Daily quiz + current affairs, and the free Demo exam.
+// One page, three modes: practice.html?m=practice | daily | demo
+import { requireLogin, isPremiumActive } from "./auth.js";
+import { db, doc, getDoc, getDocs, collection, query, orderBy, limit } from "./fb.js";
+import { optionOrder } from "./logic.js";
+import { esc } from "./ui.js";
+
+const screen = document.getElementById("screen");
+const mode = new URLSearchParams(location.search).get("m") || "practice";
+const TITLES = { practice: "Practice by subject", daily: "Daily quiz", demo: "Free demo exam" };
+const LOGO = '<div class="logo"><i class="mark"></i>BHARTI <span>AI</span></div>';
+const top = () => `<div class="topbar"><a class="btn sm ghost" href="dashboard.html">&larr; Home</a>${LOGO}</div>`;
+const shuffle = (a) => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const istToday = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+let U = null, P = null, PRICE = 0;
+
+requireLogin(async (user, profile) => {
+  U = user; P = profile;
+  if (!profile) { location.href = "dashboard.html"; return; }
+  try { const s = await getDoc(doc(db, "settings", "app")); PRICE = Number((s.data() || {}).price) || 0; } catch (e) { /* optional */ }
+  const premium = isPremiumActive(profile);
+  try {
+    if (mode === "demo") return await demo(premium);
+    if (!premium) return lock();
+    if (mode === "daily") return await daily();
+    return await practice();
+  } catch (e) {
+    screen.innerHTML = top() + '<div class="card">Could not load this page. Please check your connection and try again.</div>';
+  }
+});
+
+function lock() {
+  screen.innerHTML = top() + `<div class="card gold"><span class="chip gold">PREMIUM</span>
+    <h3 style="margin-top:8px">${esc(TITLES[mode] || "This feature")} is for subscribers</h3>
+    <p class="sub">Subscribe to unlock daily exams, unlimited subject practice and the daily quiz${PRICE ? ` for ₹${PRICE}` : ""}.</p>
+    <a class="btn" href="dashboard.html#account">Subscribe now</a>
+    <a class="btn ghost" href="practice.html?m=demo">Try the free demo exam</a></div>`;
+}
+
+// ---------------------------------------------------------------- shared quiz runner
+// qs: [{id, subject, text, options, answer, explanation}]
+// feedback=true: instant right/wrong after each answer. feedback=false: exam style, review at the end.
+function runQuiz({ title, qs, feedback, marks, onDone }) {
+  const seed = `${U.uid}|${mode}|${Date.now()}`;
+  const ord = {}; qs.forEach((q) => { ord[q.id] = optionOrder(q, seed); });
+  const picked = {}; let cur = 0;
+
+  function draw() {
+    const q = qs[cur], o = ord[q.id], done = picked[q.id] !== undefined;
+    const opts = o.map((orig, k) => {
+      let cls = "";
+      if (feedback && done) cls = orig === q.answer ? "right" : orig === picked[q.id] ? "wrong" : "";
+      else if (!feedback && picked[q.id] === orig) cls = "sel";
+      return `<button class="opt ${cls}" data-o="${orig}" ${feedback && done ? "disabled" : ""}><span class="l">${"ABCD"[k]}</span><span>${esc(q.options[orig])}</span></button>`;
+    }).join("");
+    const last = cur === qs.length - 1;
+    screen.innerHTML = `${top()}
+      <div class="card"><div class="qhead"><span>${esc(title)} &bull; ${cur + 1} of ${qs.length}</span></div>
+        <div class="bar"><i style="width:${((cur + (done ? 1 : 0)) / qs.length) * 100}%"></i></div>
+        <div class="qsub">${esc(q.subject)}</div>
+        <div class="qtext">${esc(q.text)}</div>${opts}
+        ${feedback && done ? `<div class="expl ${picked[q.id] === q.answer ? "ok" : "bad"}"><b>${picked[q.id] === q.answer ? "Correct" : "Incorrect. Right answer: " + esc(q.options[q.answer])}</b>${q.explanation ? "<br>" + esc(q.explanation) : ""}</div>` : ""}
+        <div class="qbar">
+          ${feedback ? "" : `<button id="prev" ${cur === 0 ? "disabled" : ""}>Previous</button>`}
+          ${feedback ? "" : `<button id="clr">Clear</button>`}
+          <button class="p" id="next" ${feedback && !done ? "disabled" : ""}>${last ? "Finish" : "Next"}</button>
+        </div></div>`;
+    screen.querySelectorAll("[data-o]").forEach((b) => b.onclick = () => { picked[q.id] = Number(b.dataset.o); draw(); });
+    const pv = document.getElementById("prev"); if (pv) pv.onclick = () => { cur--; draw(); };
+    const cl = document.getElementById("clr"); if (cl) cl.onclick = () => { delete picked[q.id]; draw(); };
+    document.getElementById("next").onclick = () => {
+      if (!last) { cur++; draw(); return; }
+      if (!feedback) {
+        const left = qs.filter((x) => picked[x.id] === undefined).length;
+        if (left && !confirm(`${left} question(s) are unanswered. Submit anyway?`)) return;
+      }
+      finish();
+    };
+  }
+
+  function finish() {
+    let correct = 0, wrong = 0;
+    qs.forEach((q) => { if (picked[q.id] === undefined) return; if (picked[q.id] === q.answer) correct++; else wrong++; });
+    const m = marks ? correct * marks.c - wrong * marks.n : correct;
+    const max = marks ? qs.length * marks.c : qs.length;
+    const pct = Math.max(0, Math.round((m / max) * 100));
+    const review = qs.map((q, i) => {
+      const p = picked[q.id], ok = p === q.answer;
+      return `<div class="review"><div class="muted small">Q${i + 1} &bull; ${esc(q.subject)} &bull; <b style="color:var(--${p === undefined ? "muted" : ok ? "ok" : "danger"})">${p === undefined ? "Skipped" : ok ? "Correct" : "Wrong"}</b></div>
+        <div class="qtext" style="font-size:15px">${esc(q.text)}</div>
+        ${p !== undefined && !ok ? `<div class="small">Your answer: ${esc(q.options[p])}</div>` : ""}
+        <div class="small" style="color:var(--ok)">Answer: ${esc(q.options[q.answer])}</div>
+        ${q.explanation ? `<div class="small muted">${esc(q.explanation)}</div>` : ""}</div>`;
+    }).join("");
+    screen.innerHTML = `${top()}<div class="card" style="text-align:center">
+      <div class="ring" style="background:conic-gradient(var(--accent) ${pct * 3.6}deg,#19243f 0)"><div><b>${pct}%</b><span>SCORE</span></div></div>
+      <h3>${correct} correct &bull; ${wrong} wrong &bull; ${qs.length - correct - wrong} skipped</h3>
+      ${marks ? `<p class="sub">${m} / ${max} marks (+${marks.c} / -${marks.n})</p>` : ""}
+      <div id="after"></div></div><div class="card"><h3>Review</h3>${review}</div>`;
+    onDone({ correct, wrong, pct, after: document.getElementById("after") });
+  }
+  draw();
+}
+
+// ---------------------------------------------------------------- practice by subject
+async function practice() {
+  const snap = await getDocs(collection(db, "practiceBank"));
+  const banks = snap.docs.map((d) => d.data()).filter((b) => b.subject && (b.questions || []).length);
+  const usable = (b) => b.questions.filter((q) => q.state === "ALL" || q.state === P.state);
+  if (!banks.length) { screen.innerHTML = top() + '<div class="card">No practice questions are available yet. Please check back soon.</div>'; return; }
+  let subj = "*", n = 10;
+  const all = banks.reduce((a, b) => a + usable(b).length, 0);
+  function setup() {
+    screen.innerHTML = `${top()}<div class="page-title">Practice by subject</div>
+      <div class="card"><p class="sub">Pick a subject and the number of questions. You see the right answer and the explanation straight after each question. Practice does not affect your points.</p>
+        <label>Subject</label>
+        <div class="chips" id="subj">
+          <button data-s="*" class="${subj === "*" ? "on" : ""}">All subjects <em>${all}</em></button>
+          ${banks.map((b) => `<button data-s="${esc(b.subject)}" class="${subj === b.subject ? "on" : ""}">${esc(b.subject)} <em>${usable(b).length}</em></button>`).join("")}
+        </div>
+        <label>Number of questions</label>
+        <div class="chips" id="cnt">${[10, 20, 30, 50].map((x) => `<button data-n="${x}" class="${n === x ? "on" : ""}">${x}</button>`).join("")}</div>
+        <button class="btn" id="go">Start practice</button></div>`;
+    document.getElementById("subj").onclick = (e) => { const b = e.target.closest("button"); if (b) { subj = b.dataset.s; setup(); } };
+    document.getElementById("cnt").onclick = (e) => { const b = e.target.closest("button"); if (b) { n = Number(b.dataset.n); setup(); } };
+    document.getElementById("go").onclick = start;
+  }
+  function start() {
+    const pool = shuffle(banks.filter((b) => subj === "*" || b.subject === subj).flatMap((b) => usable(b).map((q) => ({ ...q, subject: b.subject }))));
+    const qs = pool.slice(0, n);
+    if (!qs.length) { screen.innerHTML = top() + '<div class="card">No questions found for this choice.</div>'; return; }
+    runQuiz({
+      title: "Practice", qs, feedback: true,
+      onDone: ({ after }) => {
+        after.innerHTML = '<button class="btn" id="again">Practice again</button><a class="btn ghost" href="dashboard.html">Back to home</a>';
+        document.getElementById("again").onclick = setup;
+      }
+    });
+  }
+  setup();
+}
+
+// ---------------------------------------------------------------- daily quiz + current affairs
+async function daily() {
+  const snap = await getDocs(query(collection(db, "daily"), orderBy("date", "desc"), limit(5)));
+  const today = istToday();
+  const docs = snap.docs.map((d) => d.data()).filter((d) => d.date <= today);
+  const d = docs[0];
+  if (!d) { screen.innerHTML = top() + '<div class="card">Today\'s quiz is not published yet. Please check back soon.</div>'; return; }
+  const isToday = d.date === today;
+  const facts = (d.facts || []).map((f) => `<div class="item"><div>${esc(f)}</div></div>`).join("");
+  const qs = (d.quiz || []).map((q, i) => ({ ...q, id: q.id || "d" + i }));
+  screen.innerHTML = `${top()}<div class="page-title">Daily quiz</div>
+    <div class="muted small" style="margin:-8px 0 12px">${isToday ? "Today" : "Latest, " + esc(d.date)} &bull; ${esc(d.date)}</div>
+    ${facts ? `<div class="card"><span class="chip info">CURRENT AFFAIRS</span><h3 style="margin-top:8px">Today's key points</h3>${facts}</div>` : ""}
+    ${qs.length ? `<div class="card"><h3>${qs.length}-question quick quiz</h3><p class="sub">Takes about 3 minutes. Instant answers with explanations.</p><button class="btn" id="go">Start quiz</button></div>` : ""}`;
+  const go = document.getElementById("go");
+  if (go) go.onclick = () => runQuiz({
+    title: "Daily quiz", qs, feedback: true,
+    onDone: ({ after }) => { after.innerHTML = '<a class="btn" href="dashboard.html">Back to home</a>'; }
+  });
+}
+
+// ---------------------------------------------------------------- free demo exam
+async function demo(premium) {
+  const snap = await getDoc(doc(db, "demo", "main"));
+  const d = snap.exists() ? snap.data() : null;
+  if (!d || !(d.questions || []).length) { screen.innerHTML = top() + '<div class="card">The demo exam is not available yet. Please check back soon.</div>'; return; }
+  const marks = { c: Number(d.marksCorrect) || 2, n: Number(d.negative) || 0 };
+  const qs = shuffle(d.questions).map((q, i) => ({ ...q, id: q.id || "m" + i }));
+  screen.innerHTML = `${top()}<div class="card gold"><span class="chip gold">FREE</span>
+    <h3 style="margin-top:8px">${esc(d.title || "Demo exam")}</h3>
+    <p class="sub">${qs.length} questions &bull; +${marks.c} for correct, -${marks.n} for wrong &bull; Answers are shown at the end, just like the real daily exam.</p>
+    <button class="btn" id="go">Start demo</button></div>`;
+  document.getElementById("go").onclick = () => runQuiz({
+    title: "Demo exam", qs, feedback: false, marks,
+    onDone: ({ pct, after }) => {
+      after.innerHTML = premium
+        ? '<a class="btn" href="dashboard.html">Go to your daily exam</a>'
+        : `<div class="cta"><b>${pct >= 40 ? "Good start!" : "Keep practising!"}</b>
+            <p class="sub">The full course gives you a new SSC-pattern exam every day for 30 days, unlimited subject practice, a daily quiz and a live ranking${PRICE ? `, all for just ₹${PRICE} (about ₹${Math.max(1, Math.round(PRICE / 30))} a day)` : ""}.</p>
+            <a class="btn" href="dashboard.html#account">Unlock all 30 days</a></div>`;
+    }
+  });
+}

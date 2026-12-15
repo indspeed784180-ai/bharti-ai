@@ -119,11 +119,26 @@ function viewHome() {
       <p class="sub">Renew to continue your daily exams. Your progress is saved.</p>
       <button class="btn" data-go="account">Renew now</button></div>`;
   } else {
+    const perDay = price() ? Math.max(1, Math.round(price() / planDays())) : 0;
     sub = `<div class="card gold"><span class="chip gold">GET STARTED</span>
       <h3 style="margin-top:8px">Unlock your daily SSC exam</h3>
-      <p class="sub">A new exam every day for ${planDays()} days${price() ? ` for just ₹${price()}` : ""}.</p>
-      <button class="btn" data-go="account">Subscribe now</button></div>`;
+      <p class="sub">A new exam every day for ${planDays()} days${price() ? ` for just ₹${price()}${perDay ? ` (about ₹${perDay} a day)` : ""}` : ""}.</p>
+      <ul class="perks"><li>${planDays()} SSC-pattern exams, a different paper for every user</li><li>Unlimited practice by subject with instant answers</li><li>Daily quiz and current affairs</li><li>Live ranking, and points you earn with friends</li></ul>
+      <button class="btn" data-go="account">Subscribe now</button></div>
+      <a class="card" href="practice.html?m=demo" style="display:block;text-decoration:none;color:inherit"><span class="chip ok">FREE</span>
+      <h3 style="margin-top:8px">Try a free demo exam</h3>
+      <p class="sub" style="margin-bottom:0">10 questions in the real exam style. See your score and the explanations in 5 minutes.</p></a>`;
   }
+  const IC = {
+    book: '<svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M9 8h6"/></svg>',
+    bolt: '<svg viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>'
+  };
+  const lock = S.premium ? "" : '<span class="chip gold lk">LOCKED</span>';
+  const zone = `<div class="muted small" style="margin:2px 0 8px;letter-spacing:.06em">PRACTICE ZONE</div>
+    <div class="tiles">
+      <a class="tile" href="${S.premium ? "practice.html?m=practice" : "#"}" ${S.premium ? "" : 'data-go="account"'}>${lock}<div class="ic">${IC.book}</div><b>Practice</b><span>Any subject, instant answers</span></a>
+      <a class="tile" href="${S.premium ? "practice.html?m=daily" : "#"}" ${S.premium ? "" : 'data-go="account"'}>${lock}<div class="ic">${IC.bolt}</div><b>Daily quiz</b><span>5 questions and current affairs</span></a>
+    </div>`;
   const best = S.ctx.scores.reduce((a, b) => Math.max(a, b.percent || 0), 0);
   const recent = [...S.ctx.scores].sort((a, b) => (b.gradedAt || 0) - (a.gradedAt || 0)).slice(0, 3);
   view.innerHTML = `
@@ -131,6 +146,7 @@ function viewHome() {
     ${s.announcement ? `<div class="card"><span class="chip info">NOTICE</span><p style="margin:8px 0 0">${esc(s.announcement)}</p></div>` : ""}
     ${sub}
     <div class="card"><div class="muted small" style="margin-bottom:6px">${S.premium ? "NEXT EXAM" : "EXAMS"}</div>${nextAction().html}</div>
+    ${zone}
     <div class="grid3">
       <div class="stat"><b>${S.board.points || 0}</b><span>Points</span></div>
       <div class="stat"><b>${S.board.daysPassed || 0}</b><span>Days cleared</span></div>
@@ -145,7 +161,7 @@ function viewHome() {
 
 function bindGo() {
   view.querySelectorAll("[data-go]").forEach((b) => {
-    b.onclick = () => { S.tab = b.dataset.go; history.replaceState(null, "", "#" + S.tab); render(); };
+    b.onclick = (e) => { e.preventDefault(); S.tab = b.dataset.go; history.replaceState(null, "", "#" + S.tab); render(); };
   });
 }
 
