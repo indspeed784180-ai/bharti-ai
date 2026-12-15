@@ -1,7 +1,7 @@
 // Practice by subject, Daily quiz + current affairs, and the free Demo exam.
 // One page, three modes: practice.html?m=practice | daily | demo
 import { requireLogin, isPremiumActive } from "./auth.js";
-import { db, doc, getDoc, getDocs, collection, query, orderBy, limit } from "./fb.js";
+import { db, doc, getDoc, getDocs, collection, query, where, orderBy, limit } from "./fb.js";
 import { optionOrder } from "./logic.js";
 import { esc } from "./ui.js";
 
@@ -142,10 +142,10 @@ async function practice() {
 
 // ---------------------------------------------------------------- daily quiz + current affairs
 async function daily() {
-  const snap = await getDocs(query(collection(db, "daily"), orderBy("date", "desc"), limit(5)));
   const today = istToday();
-  const docs = snap.docs.map((d) => d.data()).filter((d) => d.date <= today);
-  const d = docs[0];
+  // newest quiz dated today or earlier (future days stay hidden)
+  const snap = await getDocs(query(collection(db, "daily"), where("date", "<=", today), orderBy("date", "desc"), limit(1)));
+  const d = snap.docs.length ? snap.docs[0].data() : null;
   if (!d) { screen.innerHTML = top() + '<div class="card">Today\'s quiz is not published yet. Please check back soon.</div>'; return; }
   const isToday = d.date === today;
   const facts = (d.facts || []).map((f) => `<div class="item"><div>${esc(f)}</div></div>`).join("");
