@@ -14,7 +14,7 @@ export function toast(msg, kind = "") {
   el.textContent = msg;
   el.className = "toast show " + kind;
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => { el.className = "toast " + kind; }, 3200);
+  toast._t = setTimeout(() => { el.className = "toast " + kind; }, Math.max(3200, msg.length * 70));
 }
 
 export const firstName = (n) => String(n || "").trim().split(/\s+/)[0] || "";
