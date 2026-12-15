@@ -61,6 +61,7 @@ async function refreshAll() {
   }
   try { S.board = await ensureBoard(S.uid, S.profile); } catch (e) { S.board = { points: 0, daysPassed: 0, days: {} }; }
   $("pts").textContent = (S.board.points || 0) + " pts";
+  $("av").textContent = (S.profile.name || "?").trim().charAt(0).toUpperCase();
 }
 
 function render() {
@@ -98,6 +99,7 @@ function nextAction() {
 }
 
 function qCount(m) {
+  if (m.paperSize) return m.paperSize;
   const c = m.counts || {};
   return (c.ALL || 0) + (c[S.profile.state] || 0) || m.questionCount || 0;
 }

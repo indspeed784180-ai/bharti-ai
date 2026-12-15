@@ -1,6 +1,6 @@
 import { requireLogin } from "./auth.js";
 import { ensureScore } from "./grade.js";
-import { gradeAttempt, PASS_BONUS } from "./logic.js";
+import { gradeAttempt, attemptQuestions, optionOrder, PASS_BONUS } from "./logic.js";
 import { esc } from "./ui.js";
 import { db, doc, getDoc } from "./fb.js";
 
@@ -22,7 +22,7 @@ requireLogin(async (user, profile) => {
       getDoc(doc(db, "examKeys", attempt.examId))
     ]);
     const meta = mS.data();
-    const qs = qS.data().questions.filter((q) => q.state === "ALL" || q.state === attempt.state);
+    const qs = attemptQuestions(qS.data().questions, attempt, meta);
     const keys = kS.data().answers;
     const expl = kS.data().explanations || {};
     const g = gradeAttempt({ meta, questions: qS.data().questions, answers: keys, attempt });
@@ -54,7 +54,7 @@ function show({ score, meta, qs, keys, expl, attempt, g }) {
     : "You did not reach the pass mark. You can retry this exam tomorrow, and the next day unlocks after you pass.";
 
   screen.innerHTML = `
-    <div class="topbar"><a class="btn sm ghost" href="dashboard.html">&larr; Home</a><div class="logo">BHARTI <span>AI</span></div></div>
+    <div class="topbar"><a class="btn sm ghost" href="dashboard.html">&larr; Home</a><div class="logo"><i class="mark"></i>BHARTI <span>AI</span></div></div>
     <div class="card" style="text-align:center">
       <div class="muted small">Day ${meta.dayNumber} &bull; Attempt ${score.attemptNo}</div>
       <div class="ring" style="background:conic-gradient(${col} ${pct * 3.6}deg, #1b2540 0)"><div><b>${pct}%</b><span>${ok ? "PASSED" : "NOT PASSED"}</span></div></div>
@@ -80,9 +80,10 @@ function show({ score, meta, qs, keys, expl, attempt, g }) {
       const r = attempt.responses ? attempt.responses[q.id] : undefined;
       const status = r === undefined || r === null ? "skipped" : r === keys[q.id] ? "correct" : "wrong";
       if (f !== "all" && f !== status) return "";
-      const opts = q.options.map((o, j) => {
+      const ord = optionOrder(q, attempt.uid + "|" + attempt.examId);
+      const opts = ord.map((j, k) => {
         const cls = j === keys[q.id] ? "right" : j === r ? "wrong" : "";
-        return `<div class="opt ${cls}" style="cursor:default"><span class="l">${"ABCD"[j]}</span><span>${esc(o)}</span></div>`;
+        return `<div class="opt ${cls}" style="cursor:default"><span class="l">${"ABCD"[k]}</span><span>${esc(q.options[j])}</span></div>`;
       }).join("");
       return `<div class="review"><div class="qhead"><span>Q${i + 1} &bull; ${esc(q.subject)}</span>
         <span class="chip ${status === "correct" ? "ok" : status === "wrong" ? "bad" : ""}">${status}</span></div>

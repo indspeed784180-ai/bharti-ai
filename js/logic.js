@@ -123,9 +123,80 @@ export function buildQuestions(rows) {
   return { questions, answers, explanations, errors };
 }
 
+// ---------- Per-user paper ----------
+// Every user gets a different random paper drawn from the day's question pool.
+// The draw is seeded by user + exam, so a retry shows the same paper again.
+export function hashStr(s) {
+  let h = 1779033703 ^ s.length;
+  for (let i = 0; i < s.length; i++) {
+    h = Math.imul(h ^ s.charCodeAt(i), 3432918353);
+    h = (h << 13) | (h >>> 19);
+  }
+  h = Math.imul(h ^ (h >>> 16), 2246822507);
+  h = Math.imul(h ^ (h >>> 13), 3266489909);
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+function seededRandom(seed) {
+  let a = hashStr(seed);
+  return () => {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Options such as "Both A and B" or "None of these" must keep their position
+const FIXED_OPT = /\b(all of the above|none of the above|none of these|all of these|both|neither|a and b|b and c|a and c)\b/i;
+
+// Display order of the 4 options for this user: order[k] = original index shown at position k
+export function optionOrder(q, seed) {
+  const base = [0, 1, 2, 3];
+  if (q.options.some((o) => FIXED_OPT.test(o))) return base;
+  const r = seededRandom(seed + "|o|" + q.id);
+  for (let i = 3; i > 0; i--) {
+    const j = Math.floor(r() * (i + 1));
+    [base[i], base[j]] = [base[j], base[i]];
+  }
+  return base;
+}
+
+export function orderedSubjects(questions, meta) {
+  const present = [];
+  questions.forEach((q) => { if (!present.includes(q.subject)) present.push(q.subject); });
+  const first = (meta && meta.subjectOrder ? meta.subjectOrder : []).filter((s) => present.includes(s));
+  return [...first, ...present.filter((s) => !first.includes(s))];
+}
+
+// Returns the user's questions in display order, grouped by subject (section)
+export function buildPaper({ questions, meta, state, seed }) {
+  const eligible = questions.filter((q) => q.state === "ALL" || q.state === state);
+  const out = [];
+  for (const s of orderedSubjects(eligible, meta)) {
+    let list = eligible
+      .filter((q) => q.subject === s)
+      .sort((a, b) => hashStr(seed + "|s|" + a.id) - hashStr(seed + "|s|" + b.id));
+    const quota = meta && meta.quotas ? meta.quotas[s] : 0;
+    if (quota) list = list.slice(0, quota);
+    out.push(...list);
+  }
+  return out;
+}
+
+// The exact questions an attempt was given (saved with the attempt so edits to the pool cannot change old results)
+export function attemptQuestions(questions, attempt, meta) {
+  const ids = attempt.responses && attempt.responses._q;
+  if (Array.isArray(ids)) {
+    const map = new Map(questions.map((q) => [q.id, q]));
+    return ids.map((id) => map.get(id)).filter(Boolean);
+  }
+  return buildPaper({ questions, meta, state: attempt.state, seed: attempt.uid + "|" + attempt.examId });
+}
+
 // ---------- Grading ----------
 export function gradeAttempt({ meta, questions, answers, attempt }) {
-  const qs = questions.filter((q) => q.state === "ALL" || q.state === attempt.state);
+  const qs = attemptQuestions(questions, attempt, meta);
   let correct = 0, wrong = 0;
   const correctMap = {};
   qs.forEach((q) => {
