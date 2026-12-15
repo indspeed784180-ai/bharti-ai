@@ -206,11 +206,49 @@ function payments() {
 }
 
 // ------------------------------------------------------------ EXAMS
+const SUBJ = { R: "General Intelligence and Reasoning", G: "General Awareness", Q: "Quantitative Aptitude", E: "English Comprehension" };
+// Typical SSC Tier 1 style patterns. Please check the latest SSC notification and edit the values if the pattern changes.
+const PRESETS = {
+  cgl:  { name: "SSC CGL Tier 1",   dur: 60, mc: 2, neg: 0.5,  pass: 40, q: [[SUBJ.R, 25], [SUBJ.G, 25], [SUBJ.Q, 25], [SUBJ.E, 25]] },
+  chsl: { name: "SSC CHSL Tier 1",  dur: 60, mc: 2, neg: 0.5,  pass: 40, q: [[SUBJ.E, 25], [SUBJ.R, 25], [SUBJ.Q, 25], [SUBJ.G, 25]] },
+  mts:  { name: "SSC MTS",          dur: 90, mc: 1, neg: 0.25, pass: 40, q: [[SUBJ.Q, 20], [SUBJ.R, 20], [SUBJ.E, 25], [SUBJ.G, 25]] },
+  gd:   { name: "SSC GD Constable", dur: 60, mc: 2, neg: 0.5,  pass: 35, q: [[SUBJ.R, 20], [SUBJ.G, 20], [SUBJ.Q, 20], [SUBJ.E, 20]] }
+};
+const quotaText = (arr) => arr.map(([s, n]) => `${s}: ${n}`).join(", ");
+function parseQuota(str) {
+  const order = [], quotas = {};
+  String(str || "").split(",").forEach((part) => {
+    const i = part.lastIndexOf(":"); if (i < 0) return;
+    const s = part.slice(0, i).trim(), n = Math.floor(Number(part.slice(i + 1)));
+    if (s && n > 0) { order.push(s); quotas[s] = n; }
+  });
+  return { order, quotas };
+}
+const presetOptions = (withCustom) => (withCustom ? '<option value="">Custom</option>' : "") +
+  Object.entries(PRESETS).map(([k, p]) => `<option value="${k}">${p.name} (${p.q.reduce((a, x) => a + x[1], 0)} questions, ${p.dur} min)</option>`).join("");
+
 function exams() {
   const next = (A.metas.length ? Math.max(...A.metas.map((m) => m.dayNumber)) : 0) + 1;
   $("content").innerHTML = `
-    <div class="card"><h3>Create or replace an exam</h3>
+    <div class="card gold"><h3>Build many days from a question bank</h3>
+      <p class="sub">Upload one big CSV. Each day gets its own pool of questions from the bank, and every user receives a different random paper drawn from that day's pool.</p>
+      <div class="grid2">
+        <div><label for="bPreset">Exam pattern</label><select id="bPreset">${presetOptions(false)}</select></div>
+        <div><label for="bPool">Pool per subject, per day</label><input id="bPool" type="number" min="1" max="150" value="40"></div>
+        <div><label for="bFrom">From day</label><input id="bFrom" type="number" min="1" value="${next}"></div>
+        <div><label for="bTo">To day</label><input id="bTo" type="number" min="1" value="${next + 29}"></div>
+      </div>
+      <label for="bSt">Status of the new exams</label>
+      <select id="bSt"><option value="draft">Draft (hidden, recommended)</option><option value="live">Live</option></select>
+      <label for="bFile">Question bank (CSV)</label><input id="bFile" type="file" accept=".csv,text/csv">
+      <label for="bText">Or paste CSV text</label><textarea id="bText" placeholder="subject,state,question,option A,option B,option C,option D,correct,explanation"></textarea>
+      <div class="hint">Subject names must match the pattern exactly: ${Object.values(SUBJ).join(" | ")}. Pool 40 with a paper of 25 means every user sees a different 25 of those 40.</div>
+      <button class="btn" id="bGo">Create exams</button>
+    </div>
+
+    <div class="card"><h3>Create or replace one exam</h3>
       <p class="sub">Saving with an existing day number replaces that day's exam. Results already given are kept.</p>
+      <label for="ePreset">Exam pattern</label><select id="ePreset">${presetOptions(true)}</select>
       <div class="grid2">
         <div><label for="eDay">Day number</label><input id="eDay" type="number" min="1" value="${next}"></div>
         <div><label for="eDur">Duration (minutes)</label><input id="eDur" type="number" min="5" value="60"></div>
@@ -219,7 +257,10 @@ function exams() {
         <div><label for="ePass">Pass percentage</label><input id="ePass" type="number" min="1" max="100" value="40"></div>
         <div><label for="eSt">Status</label><select id="eSt"><option value="live">Live (visible to users)</option><option value="draft">Draft (hidden)</option></select></div>
       </div>
-      <label for="eTitle">Title</label><input id="eTitle" placeholder="e.g. SSC CGL Tier 1 Mock">
+      <label for="eTitle">Title</label><input id="eTitle" placeholder="e.g. SSC CGL Tier 1 Mock 1">
+      <label for="eQuota">Questions per subject in each paper (section order)</label>
+      <input id="eQuota" placeholder="General Awareness: 25, Quantitative Aptitude: 25">
+      <div class="hint">Leave empty to show every question in the file to every user. If the file has more questions than the number here, each user gets a different random set.</div>
       <label for="eFile">Questions file (CSV)</label><input id="eFile" type="file" accept=".csv,text/csv">
       <div class="hint">Columns: subject, state, question, option A, option B, option C, option D, correct (A-D), explanation. Use ALL in state for common questions.</div>
       <button class="btn sm ghost" id="sample" style="margin-top:10px">Download sample CSV</button>
@@ -227,21 +268,37 @@ function exams() {
       <button class="btn" id="prev">Check questions</button>
       <div id="pv"></div>
     </div>
+
+    <div class="card"><h3>Release control</h3>
+      <p class="sub">Keep upcoming days hidden. Make only the next few days Live.</p>
+      <div class="filters"><input id="lvDay" type="number" min="0" placeholder="Make Live up to day..." style="flex:1">
+      <button class="btn sm" id="lvGo">Apply</button></div>
+      <div class="hint">Days up to this number become Live. All later days become Draft.</div>
+    </div>
+
     <div class="card"><h3>Exams (${A.metas.length})</h3>${A.metas.map((m) => `<div class="row"><div><b>Day ${m.dayNumber}</b> &bull; ${esc(m.title)}
       <span class="chip ${m.status === "live" ? "ok" : ""}" style="margin-left:6px">${m.status}</span></div>
-      <div class="meta">${m.questionCount} questions &bull; ${esc((m.subjects || []).join(", "))}<br>${m.durationMin} min &bull; +${m.marksCorrect} / -${m.negative} &bull; Pass ${m.passPercent}%</div>
+      <div class="meta">${m.paperSize ? `${m.paperSize} questions per user, from a pool of ${m.questionCount}` : `${m.questionCount} questions`} &bull; ${esc((m.subjects || []).join(", "))}<br>${m.durationMin} min &bull; +${m.marksCorrect} / -${m.negative} &bull; Pass ${m.passPercent}%</div>
       <div class="acts"><button class="btn sm ghost" data-a="tg" data-id="${m.id}">${m.status === "live" ? "Make draft" : "Make live"}</button>
       <button class="btn sm ghost" data-a="dl" data-id="${m.id}">Download CSV</button>
       <button class="btn sm" data-a="rg" data-id="${m.id}">Re-grade</button>
       <button class="btn sm danger" data-a="del" data-id="${m.id}">Delete</button></div></div>`).join("") || '<p class="sub">No exams yet.</p>'}
-      <p class="hint" style="margin-top:10px">Tip: publish only the next few days as Live. Draft exams are hidden. Re-grade recalculates every submitted attempt on this device and refreshes the leaderboard.</p></div>`;
+      <p class="hint" style="margin-top:10px">Re-grade recalculates every submitted attempt for that day on this device and refreshes the leaderboard.</p></div>`;
 
   $("sample").onclick = () => download("sample-questions.csv",
     "subject,state,question,option A,option B,option C,option D,correct,explanation\n" +
     "General Awareness,ALL,Who is known as the Father of the Indian Constitution?,Mahatma Gandhi,B. R. Ambedkar,Jawaharlal Nehru,Sardar Patel,B,Dr. B. R. Ambedkar chaired the Drafting Committee.\n" +
     "Quantitative Aptitude,ALL,What is 15% of 200?,20,25,30,35,C,15/100 x 200 = 30\n" +
     "General Awareness,Bihar,The capital of Bihar is,Patna,Ranchi,Lucknow,Kolkata,A,Patna is the capital of Bihar.\n");
+  $("ePreset").onchange = (e) => {
+    const p = PRESETS[e.target.value]; if (!p) return;
+    $("eDur").value = p.dur; $("eMc").value = p.mc; $("eNeg").value = p.neg; $("ePass").value = p.pass;
+    $("eQuota").value = quotaText(p.q);
+    if (!$("eTitle").value.trim()) $("eTitle").value = `${p.name} Mock ${$("eDay").value}`;
+  };
   $("prev").onclick = preview;
+  $("bGo").onclick = createFromBank;
+  $("lvGo").onclick = liveUpTo;
   $("content").onclick = async (e) => {
     const b = e.target.closest("button[data-a]"); if (!b) return;
     const m = A.metas.find((x) => x.id === b.dataset.id);
@@ -260,10 +317,36 @@ async function preview() {
   A.preview = built;
   const subj = {};
   built.questions.forEach((q) => { subj[q.subject] = (subj[q.subject] || 0) + 1; });
+  const { quotas } = parseQuota($("eQuota").value);
+  const notes = [];
+  Object.keys(quotas).forEach((s) => {
+    const n = subj[s] || 0;
+    if (!n) notes.push(`"${s}" has quota ${quotas[s]} but no questions in the file. Check the subject name.`);
+    else if (n < quotas[s]) notes.push(`${s}: only ${n} questions for a quota of ${quotas[s]}. Users will get a shorter section.`);
+    else if (n === quotas[s]) notes.push(`${s}: pool equals quota, so everyone gets the same questions (only the order differs). Add more questions for variety.`);
+  });
+  if (Object.keys(quotas).length) Object.keys(subj).forEach((s) => { if (!quotas[s]) notes.push(`"${s}" is not in the quota list, so all ${subj[s]} of its questions will be shown.`); });
   $("pv").innerHTML = `<div class="warnbox"><b>${built.questions.length}</b> valid question(s) found. ${Object.entries(subj).map(([k, v]) => esc(k) + ": " + v).join(" &bull; ")}</div>
+    ${notes.length ? `<div class="errlist">${notes.map(esc).join("<br>")}</div>` : ""}
     ${built.errors.length ? `<div class="errlist">${built.errors.slice(0, 30).map(esc).join("<br>")}${built.errors.length > 30 ? "<br>..." : ""}</div>` : ""}
     <button class="btn" id="save" ${built.questions.length ? "" : "disabled"}>Save exam</button>`;
   if (built.questions.length) $("save").onclick = saveExam;
+}
+
+function makeMeta({ day, title, status, dur, mc, neg, pass, questions, quotaStr }) {
+  const counts = {}, pool = {};
+  questions.forEach((q) => { counts[q.state] = (counts[q.state] || 0) + 1; pool[q.subject] = (pool[q.subject] || 0) + 1; });
+  const { order, quotas } = parseQuota(quotaStr);
+  const meta = {
+    dayNumber: day, title, status, durationMin: dur, marksCorrect: mc, negative: neg, passPercent: pass,
+    subjects: Object.keys(pool), counts, pool, questionCount: questions.length, updatedAt: serverTimestamp()
+  };
+  if (order.length) {
+    meta.quotas = quotas;
+    meta.subjectOrder = order;
+    meta.paperSize = Object.keys(pool).reduce((a, s) => a + (quotas[s] ? Math.min(quotas[s], pool[s]) : pool[s]), 0);
+  }
+  return meta;
 }
 
 async function saveExam() {
@@ -275,17 +358,11 @@ async function saveExam() {
   if (errors.length && !confirm(`${errors.length} row(s) have errors and will be skipped. Save anyway?`)) return;
   const id = "day" + day;
   if (A.metas.some((m) => m.id === id) && !confirm(`Day ${day} already exists. Replace its questions?`)) return;
-  const counts = {};
-  questions.forEach((q) => { counts[q.state] = (counts[q.state] || 0) + 1; });
-  const meta = {
-    dayNumber: day, title, status: $("eSt").value,
-    durationMin: Number($("eDur").value) || 60,
-    marksCorrect: Number($("eMc").value) || 1,
-    negative: Number($("eNeg").value) || 0,
-    passPercent: Number($("ePass").value) || 40,
-    subjects: [...new Set(questions.map((q) => q.subject))],
-    counts, questionCount: questions.length, updatedAt: serverTimestamp()
-  };
+  const meta = makeMeta({
+    day, title, status: $("eSt").value,
+    dur: Number($("eDur").value) || 60, mc: Number($("eMc").value) || 1, neg: Number($("eNeg").value) || 0,
+    pass: Number($("ePass").value) || 40, questions, quotaStr: $("eQuota").value
+  });
   const btn = $("save"); btn.disabled = true;
   try {
     const batch = writeBatch(db);
@@ -296,6 +373,79 @@ async function saveExam() {
     A.preview = null;
     toast("Exam saved", "ok"); await loadAll();
   } catch (e) { toast("Could not save. The file may be too large (limit about 1 MB per exam).", "err"); btn.disabled = false; }
+}
+
+const shuffled = (arr) => {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+};
+
+async function createFromBank() {
+  const preset = PRESETS[$("bPreset").value];
+  const from = Number($("bFrom").value), to = Number($("bTo").value);
+  const poolN = Math.min(150, Math.max(1, Number($("bPool").value) || 40));
+  if (!(from >= 1) || !(to >= from) || to - from > 59) return toast("Enter a valid day range (up to 60 days).", "err");
+  const f = $("bFile").files[0];
+  const text = f ? await f.text() : $("bText").value;
+  if (!text.trim()) return toast("Choose the question bank CSV or paste it.", "err");
+  const built = buildQuestions(parseCSV(text));
+  const bySubj = {};
+  built.questions.forEach((q) => { (bySubj[q.subject] = bySubj[q.subject] || []).push(q); });
+  const missing = preset.q.map((x) => x[0]).filter((s) => !bySubj[s]);
+  if (missing.length) return say(`The bank has no questions for: ${missing.join(", ")}. Subject names must match exactly.`, "err");
+
+  const days = to - from + 1;
+  const lines = preset.q.map(([s, quota]) => {
+    const have = bySubj[s].length, take = Math.min(poolN, have);
+    const reuse = Math.max(0, Math.round((take * days) / have * 10) / 10);
+    return `${s}: ${have} in bank, ${take} per day${have < quota ? " (below the quota " + quota + "!)" : ""}${reuse > 1 ? `, each question repeats about ${reuse}x` : ""}`;
+  });
+  if (!confirm(`Create ${days} exam(s), Day ${from} to Day ${to}, using ${preset.name}?\n\n${lines.join("\n")}\n\nExisting exams for these days will be replaced.`)) return;
+
+  const pools = {}, ptr = {};
+  preset.q.forEach(([s]) => { pools[s] = shuffled(bySubj[s]); ptr[s] = 0; });
+  const quotaStr = quotaText(preset.q);
+  const status = $("bSt").value;
+  say("Creating exams...");
+  try {
+    const batch = writeBatch(db);
+    for (let d = from; d <= to; d++) {
+      const qs = [], answers = {}, explanations = {};
+      for (const [s] of preset.q) {
+        const list = pools[s], n = Math.min(poolN, list.length);
+        for (let i = 0; i < n; i++) {
+          const src = list[(ptr[s] + i) % list.length];
+          const id = "q" + (qs.length + 1);
+          qs.push({ id, subject: src.subject, state: src.state, text: src.text, options: src.options });
+          answers[id] = built.answers[src.id];
+          if (built.explanations[src.id]) explanations[id] = built.explanations[src.id];
+        }
+        ptr[s] = (ptr[s] + n) % list.length;
+      }
+      const meta = makeMeta({
+        day: d, title: `${preset.name} Mock ${d}`, status, dur: preset.dur, mc: preset.mc, neg: preset.neg,
+        pass: preset.pass, questions: qs, quotaStr
+      });
+      batch.set(doc(db, "examMeta", "day" + d), meta);
+      batch.set(doc(db, "examQ", "day" + d), { questions: qs });
+      batch.set(doc(db, "examKeys", "day" + d), { answers, explanations });
+    }
+    await batch.commit();
+    say(""); toast(`${days} exam(s) created`, "ok"); await loadAll();
+  } catch (e) { say("Could not create the exams. Try a smaller pool size or fewer days.", "err"); }
+}
+
+async function liveUpTo() {
+  const n = Number($("lvDay").value);
+  if (!(n >= 0) || $("lvDay").value === "") return toast("Enter a day number.", "err");
+  if (!A.metas.length) return toast("There are no exams yet.", "err");
+  try {
+    const batch = writeBatch(db);
+    A.metas.forEach((m) => batch.update(doc(db, "examMeta", m.id), { status: m.dayNumber <= n ? "live" : "draft" }));
+    await batch.commit();
+    toast(`Days up to ${n} are Live`, "ok"); await loadAll();
+  } catch (e) { toast("Could not update.", "err"); }
 }
 
 async function toggleStatus(m) {
