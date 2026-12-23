@@ -4,9 +4,9 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
   collection, getDocs, getDoc, doc, setDoc, updateDoc, deleteDoc, writeBatch, query, orderBy, limit,
-  Timestamp, serverTimestamp
+  Timestamp, serverTimestamp, where
 } from "../js/fb.js";
-import { parseCSV, csvEscape, buildQuestions, gradeAttempt, totalPoints, DAY_MS, hashStr } from "../js/logic.js";
+import { parseCSV, csvEscape, buildQuestions, gradeAttempt, totalPoints, DAY_MS, hashStr, rewardStatus, REWARD_TAG } from "../js/logic.js";
 import { esc, toast, fmtDate, fmtDateTime, tsMs } from "../js/ui.js";
 
 const $ = (id) => document.getElementById(id);
@@ -175,8 +175,8 @@ function payments() {
     <p class="warnbox">Always match the amount and transaction ID (UTR) with your bank or UPI app before approving.</p>
     <div id="plist">${list.map((p) => `<div class="row"><div><b>${esc(p.name)}</b> &bull; ${esc(p.phone)}
       <span class="chip ${p.status === "approved" ? "ok" : p.status === "rejected" ? "bad" : "info"}" style="margin-left:6px">${p.status}</span></div>
-      <div class="meta">${money(p.amount)} &bull; UTR ${esc(p.utr)} &bull; ${fmtDateTime(p.at)}</div>
-      ${p.status === "pending" ? `<div class="acts"><button class="btn sm ok" data-a="ok" data-id="${p.id}">Approve (${planDays()} days)</button>
+      <div class="meta">${p.utr === REWARD_TAG ? "FREE MONTH REWARD CLAIM (no payment)" : `${money(p.amount)} &bull; UTR ${esc(p.utr)}`} &bull; ${fmtDateTime(p.at)}</div>
+      ${p.status === "pending" ? `<div class="acts"><button class="btn sm ok" data-a="ok" data-id="${p.id}">${p.utr === REWARD_TAG ? "Grant free" : "Approve"} (${planDays()} days)</button>
       <button class="btn sm danger" data-a="no" data-id="${p.id}">Reject</button></div>` : ""}</div>`).join("") || '<p class="sub">Nothing here.</p>'}</div></div>`;
   $("pf").value = A.pfilter;
   $("pf").onchange = (e) => { A.pfilter = e.target.value; payments(); };
@@ -191,7 +191,16 @@ function payments() {
       return;
     }
     if (!u) { toast("User not found.", "err"); return; }
-    if (!confirm(`Approve ${money(p.amount)} from ${p.name} and add ${planDays()} days?`)) return;
+    if (p.utr === REWARD_TAG) {
+      let r;
+      try {
+        const sn = await getDocs(query(collection(db, "scores"), where("uid", "==", p.uid)));
+        r = rewardStatus(sn.docs.map((d) => d.data()));
+      } catch (err) { toast("Could not check the scores.", "err"); return; }
+      const line = `${p.name}: ${r.days} of ${r.need} exams cleared, average ${Math.round(r.avg)}% (needs ${r.minAvg}%).`;
+      if (!r.eligible) { alert("Not eligible yet.\n\n" + line + "\n\nReject this claim, or re-grade their exams first."); return; }
+      if (!confirm(`${line}\n\nGrant ${planDays()} free days?`)) return;
+    } else if (!confirm(`Approve ${money(p.amount)} from ${p.name} and add ${planDays()} days?`)) return;
     try {
       const base = isActive(u) ? u.exp : Date.now();
       const patch = { plan: "active", expiresAt: Timestamp.fromMillis(base + planDays() * DAY_MS) };
@@ -408,37 +417,55 @@ async function createFromBank() {
   });
   if (!confirm(`Create ${days} exam(s), Day ${from} to Day ${to}, using ${preset.name}?\n\n${lines.join("\n")}\n\nExisting exams for these days will be replaced.`)) return;
 
+  say("Creating exams...");
+  try {
+    await buildDays({ preset, from, to, poolN, built, bySubj, statusOf: () => $("bSt").value });
+    say(""); toast(`${days} exam(s) created`, "ok"); await loadAll();
+  } catch (e) { say("Could not create the exams. Try a smaller pool size or fewer days.", "err"); }
+}
+
+// Builds Day from..to from the given questions. statusOf(day) decides draft or live for each day.
+async function buildDays({ preset, from, to, poolN, built, bySubj, statusOf }) {
   const pools = {}, ptr = {};
   preset.q.forEach(([s]) => { pools[s] = shuffled(bySubj[s]); ptr[s] = 0; });
   const quotaStr = quotaText(preset.q);
-  const status = $("bSt").value;
-  say("Creating exams...");
-  try {
-    const batch = writeBatch(db);
-    for (let d = from; d <= to; d++) {
-      const qs = [], answers = {}, explanations = {};
-      for (const [s] of preset.q) {
-        const list = pools[s], n = Math.min(poolN, list.length);
-        for (let i = 0; i < n; i++) {
-          const src = list[(ptr[s] + i) % list.length];
-          const id = "q" + (qs.length + 1);
-          qs.push({ id, subject: src.subject, state: src.state, text: src.text, options: src.options });
-          answers[id] = built.answers[src.id];
-          if (built.explanations[src.id]) explanations[id] = built.explanations[src.id];
-        }
-        ptr[s] = (ptr[s] + n) % list.length;
+  const batch = writeBatch(db);
+  for (let d = from; d <= to; d++) {
+    const qs = [], answers = {}, explanations = {};
+    for (const [s] of preset.q) {
+      const list = pools[s], n = Math.min(poolN, list.length);
+      for (let i = 0; i < n; i++) {
+        const src = list[(ptr[s] + i) % list.length];
+        const id = "q" + (qs.length + 1);
+        qs.push({ id, subject: src.subject, state: src.state, text: src.text, options: src.options });
+        answers[id] = built.answers[src.id];
+        if (built.explanations[src.id]) explanations[id] = built.explanations[src.id];
       }
-      const meta = makeMeta({
-        day: d, title: `${preset.name} Mock ${d}`, status, dur: preset.dur, mc: preset.mc, neg: preset.neg,
-        pass: preset.pass, questions: qs, quotaStr
-      });
-      batch.set(doc(db, "examMeta", "day" + d), meta);
-      batch.set(doc(db, "examQ", "day" + d), { questions: qs });
-      batch.set(doc(db, "examKeys", "day" + d), { answers, explanations });
+      ptr[s] = (ptr[s] + n) % list.length;
     }
-    await batch.commit();
-    say(""); toast(`${days} exam(s) created`, "ok"); await loadAll();
-  } catch (e) { say("Could not create the exams. Try a smaller pool size or fewer days.", "err"); }
+    const meta = makeMeta({
+      day: d, title: `${preset.name} Mock ${d}`, status: statusOf(d), dur: preset.dur, mc: preset.mc, neg: preset.neg,
+      pass: preset.pass, questions: qs, quotaStr
+    });
+    batch.set(doc(db, "examMeta", "day" + d), meta);
+    batch.set(doc(db, "examQ", "day" + d), { questions: qs });
+    batch.set(doc(db, "examKeys", "day" + d), { answers, explanations });
+  }
+  await batch.commit();
+}
+
+// Random balanced demo exam from the stored bank
+async function buildDemo(bySubj, n, title) {
+  const lists = Object.values(bySubj).map((l) => shuf(l.filter((q) => q.state === "ALL")));
+  const total = lists.reduce((a, l) => a + l.length, 0);
+  if (total < 5) throw new Error("bank too small");
+  const picked = [];
+  for (let i = 0; picked.length < Math.min(n, total); i++) lists.forEach((l) => { if (l[i] && picked.length < n) picked.push(l[i]); });
+  await setDoc(doc(db, "demo", "main"), {
+    title: title || "SSC Demo Mock", marksCorrect: 2, negative: 0.5,
+    questions: shuf(picked).map((q, j) => ({ ...q, id: "m" + (j + 1) })), updatedAt: serverTimestamp()
+  });
+  return picked.length;
 }
 
 async function liveUpTo() {
@@ -525,6 +552,7 @@ function settings() {
     <label for="sUpi">UPI ID for payments</label><input id="sUpi" placeholder="yourname@bank" value="${esc(s.upiId || "")}">
     <label for="sPayee">Payee name (shown in the UPI app)</label><input id="sPayee" value="${esc(s.payeeName || "Bharti AI")}">
     <label for="sWa">Support WhatsApp number (with country code, digits only)</label><input id="sWa" placeholder="919876543210" value="${esc(s.whatsapp || "")}">
+    <label for="sCh">WhatsApp channel link</label><input id="sCh" placeholder="https://whatsapp.com/channel/..." value="${esc(s.channelUrl || "")}">
     <label for="sMail">Support email</label><input id="sMail" type="email" value="${esc(s.supportEmail || "")}">
     <label for="sAnn">Announcement (shown on every user's home screen)</label><textarea id="sAnn" maxlength="300">${esc(s.announcement || "")}</textarea>
     <button class="btn" id="sSave">Save settings</button></div>`;
@@ -536,8 +564,10 @@ function settings() {
       payeeName: $("sPayee").value.trim(),
       whatsapp: $("sWa").value.replace(/\D/g, ""),
       supportEmail: $("sMail").value.trim(),
+      channelUrl: $("sCh").value.trim(),
       announcement: $("sAnn").value.trim()
     };
+    if (data.channelUrl && !/^https:\/\//i.test(data.channelUrl)) return toast("The channel link must start with https://", "err");
     try { await setDoc(doc(db, "settings", "app"), data, { merge: true }); toast("Settings saved", "ok"); await loadAll(); }
     catch (e) { toast("Could not save.", "err"); }
   };
@@ -608,6 +638,7 @@ async function content() {
       <div class="warnbox">${subs.length ? `Total <b>${idx.total}</b> questions &bull; ` + subs.map(([s, v]) => `${esc(s)}: <b>${v.count}</b>`).join(" &bull; ") : "No questions uploaded yet."}</div>
       <label for="pbMode">What to do with the existing bank</label>
       <select id="pbMode"><option value="add">Add these questions to the existing bank (duplicates are skipped)</option><option value="replace">Replace the whole bank with this file</option></select>
+      <label class="chk"><input type="checkbox" id="pbAll" checked> After uploading, also refresh the free demo exam and rebuild exams Day 1 to Day 30 (SSC CGL Tier 1: 100 questions, 60 min). Live or draft status of each day is kept.</label>
       <label for="pbFile">CSV file</label><input id="pbFile" type="file" accept=".csv,.txt,text/csv,text/plain">
       <label for="pbText">Or paste CSV text</label><textarea id="pbText"></textarea>
       <button class="btn" id="pbGo">Upload question bank</button></div>
@@ -665,6 +696,18 @@ async function content() {
       const total = Object.values(index).reduce((a, v) => a + v.count, 0);
       ops.push((b) => b.set(doc(db, "practiceBank", "_index"), { subjects: index, total, updatedAt: serverTimestamp() }));
       await commitInBatches(ops);
+      if ($("pbAll").checked) {
+        say("Rebuilding the demo and the 30 daily exams...");
+        const fresh = await bankAsBuilt();
+        const bs = {};
+        fresh.questions.forEach((q) => { (bs[q.subject] = bs[q.subject] || []).push(q); });
+        const preset = PRESETS.cgl, miss = preset.q.map((x) => x[0]).filter((x) => !bs[x]);
+        if (miss.length) { say(""); toast(`Bank saved. The exams were not rebuilt because these subjects are missing: ${miss.join(", ")}`, "err"); return content(); }
+        const had = Object.fromEntries(A.metas.map((m) => [m.dayNumber, m.status]));
+        await buildDays({ preset, from: 1, to: 30, poolN: 60, built: fresh, bySubj: bs, statusOf: (d) => had[d] || "draft" });
+        try { await buildDemo(Object.fromEntries(Object.entries(bs).map(([k, v]) => [k, v.map((q) => ({ ...q, answer: fresh.answers[q.id], explanation: fresh.explanations[q.id] || "" }))])), 10); } catch (e) { /* demo is optional */ }
+        await loadAll();
+      }
       say(""); toast(`Question bank saved: ${total} questions`, "ok"); content();
     } catch (e) {
       say(""); toast("Upload failed" + (e && e.code ? " (" + e.code + ")" : "") + ". If it says permission-denied, publish the latest Firestore rules.", "err");
@@ -690,17 +733,9 @@ async function content() {
     const n = Math.min(50, Math.max(5, Number($("dmN").value) || 10));
     say("Reading the question bank...");
     try {
-      const { bySubj } = await loadBank(); say("");
-      const lists = Object.values(bySubj).map((l) => shuf(l.filter((q) => q.state === "ALL")));
-      const total = lists.reduce((a, l) => a + l.length, 0);
-      if (total < 5) return toast("Upload the question bank first (at least 5 questions).", "err");
-      const picked = [];
-      for (let i = 0; picked.length < Math.min(n, total); i++) lists.forEach((l) => { if (l[i] && picked.length < n) picked.push(l[i]); });
-      await setDoc(doc(db, "demo", "main"), {
-        title: $("dmTitle").value.trim() || "SSC Demo Mock", marksCorrect: 2, negative: 0.5,
-        questions: shuf(picked).map((q, j) => ({ ...q, id: "m" + (j + 1) })), updatedAt: serverTimestamp()
-      });
-      toast(`Demo saved with ${picked.length} questions`, "ok"); content();
-    } catch (e) { say(""); toast("Could not save the demo.", "err"); }
+      const { bySubj } = await loadBank();
+      const c = await buildDemo(bySubj, n, $("dmTitle").value.trim());
+      say(""); toast(`Demo saved with ${c} questions`, "ok"); content();
+    } catch (e) { say(""); toast("Upload the question bank first (at least 5 questions).", "err"); }
   };
 }
