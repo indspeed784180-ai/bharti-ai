@@ -50,16 +50,11 @@ h1, h2, h3 { margin: 0; letter-spacing: -.02em; }
 .brand p { margin: 8px 0 0; color: var(--muted); font-size: 14px; }
 
 .mark {
-  display: inline-block; width: 22px; height: 22px; border-radius: 7px; vertical-align: -5px; margin-right: 8px;
-  background: linear-gradient(135deg, var(--accent), var(--accent2));
-  box-shadow: 0 2px 10px rgba(246, 185, 59, .35); position: relative;
+  display: inline-block; width: 30px; height: 30px; border-radius: 50%; vertical-align: -9px; margin-right: 9px;
+  background: url("../logo-small.png") center / cover no-repeat;
+  box-shadow: 0 2px 10px rgba(246, 185, 59, .35);
 }
-.mark::after {
-  content: "B"; position: absolute; inset: 0; display: grid; place-items: center;
-  font: 800 13px/1 Inter, sans-serif; color: var(--accent-text);
-}
-.brand .mark { width: 34px; height: 34px; border-radius: 10px; vertical-align: -8px; margin-right: 10px; }
-.brand .mark::after { font-size: 20px; }
+.brand .mark { width: 64px; height: 64px; vertical-align: -18px; margin-right: 12px; }
 
 .topbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; gap: 10px; }
 .logo { font-weight: 800; letter-spacing: 1px; font-size: 18px; }
@@ -345,3 +340,14 @@ table.t th { color: var(--muted); font-weight: 600; font-size: 12px; text-transf
 .perks { list-style: none; padding: 0; margin: 4px 0 12px; }
 .perks li { padding: 5px 0 5px 26px; position: relative; font-size: 14px; color: var(--text); }
 .perks li::before { content: ""; position: absolute; left: 4px; top: 10px; width: 6px; height: 11px; border: solid var(--ok); border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); }
+
+.chk { display: flex; gap: 10px; align-items: flex-start; margin: 12px 0 4px; font-size: 13px; color: var(--muted); line-height: 1.45; }
+.chk input { width: 18px; height: 18px; margin-top: 2px; flex: none; accent-color: var(--accent); }
+.legal { max-width: 760px; margin: 0 auto; padding: 22px 16px 60px; }
+.legal h1 { font-size: 26px; margin: 8px 0 4px; }
+.legal h2 { font-size: 17px; margin: 22px 0 6px; color: var(--accent); }
+.legal p, .legal li { color: var(--muted); line-height: 1.65; font-size: 14.5px; }
+.legal .back { display: inline-block; margin-bottom: 8px; color: var(--accent); text-decoration: none; font-size: 14px; }
+.foot { text-align: center; margin: 22px 0 8px; font-size: 12.5px; color: var(--muted); }
+.foot a { color: var(--muted); text-decoration: none; margin: 0 7px; }
+.foot a:hover { color: var(--accent); }
