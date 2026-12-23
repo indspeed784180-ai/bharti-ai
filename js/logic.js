@@ -74,6 +74,54 @@ export function rewardStatus(scores, need = REWARD_DAYS, minAvg = REWARD_AVG) {
   return { need, minAvg, days, avg, eligible: days >= need && avg >= minAvg };
 }
 
+// ---------- Streak, weekly points, badges ----------
+const msOf = (x) => (x && typeof x.toMillis === "function" ? x.toMillis() : typeof x === "number" ? x : null);
+// Consecutive IST days on which the user started an exam. A streak stays alive until the end of the next day.
+export function streakInfo(sessions, now = Date.now()) {
+  const days = [...new Set((sessions || []).map((s) => istDate(msOf(s.startedAt) || 0)))].sort();
+  if (!days.length) return { current: 0, best: 0, today: false };
+  const toN = (d) => Math.round(Date.parse(d + "T00:00:00Z") / DAY_MS);
+  let best = 1, run = 1;
+  for (let i = 1; i < days.length; i++) { run = toN(days[i]) - toN(days[i - 1]) === 1 ? run + 1 : 1; best = Math.max(best, run); }
+  const today = istDate(now), last = days[days.length - 1];
+  const gap = toN(today) - toN(last);
+  const today_ = last === today;
+  return { current: gap <= 1 ? run : 0, best, today: today_ };
+}
+// Monday 00:00 India time of the week that contains `now`, as a UTC millisecond value
+export function weekStartMs(now = Date.now()) {
+  const ist = new Date(now + 19800000);
+  const dow = (ist.getUTCDay() + 6) % 7;
+  return Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() - dow) - 19800000;
+}
+export const weekKey = (now = Date.now()) => istDate(weekStartMs(now) + 3600000);
+export function weeklyPoints(scores, now = Date.now()) {
+  const from = weekStartMs(now);
+  return totalPoints((scores || []).filter((s) => (msOf(s.gradedAt) || 0) >= from)).points;
+}
+export const BADGES = [
+  { id: "first", icon: "🚀", name: "First exam" },
+  { id: "s3", icon: "🔥", name: "3-day streak" },
+  { id: "s7", icon: "⚡", name: "7-day streak" },
+  { id: "c5", icon: "🎯", name: "5 days cleared" },
+  { id: "c15", icon: "🏅", name: "15 days cleared" },
+  { id: "c30", icon: "🏆", name: "Champion" },
+  { id: "p90", icon: "⭐", name: "Scored 90%+" },
+  { id: "a80", icon: "💎", name: "80% average" }
+];
+export function earnedBadges({ scores, sessions }) {
+  const st = streakInfo(sessions);
+  const t = totalPoints(scores || []);
+  const bestPct = (scores || []).reduce((a, s) => Math.max(a, s.percent || 0), 0);
+  const r = rewardStatus(scores || []);
+  const on = {
+    first: (sessions || []).length > 0, s3: st.best >= 3, s7: st.best >= 7,
+    c5: t.daysPassed >= 5, c15: t.daysPassed >= 15, c30: t.daysPassed >= 30,
+    p90: bestPct >= 90, a80: r.days >= 5 && r.avg >= 80
+  };
+  return BADGES.map((b) => ({ ...b, on: !!on[b.id] }));
+}
+
 // ---------- CSV ----------
 export function parseCSV(text) {
   text = String(text || "").replace(/^﻿/, "");

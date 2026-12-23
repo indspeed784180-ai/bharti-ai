@@ -2,7 +2,7 @@
 import {
   db, doc, getDoc, getDocs, setDoc, updateDoc, collection, query, where, serverTimestamp
 } from "./fb.js";
-import { gradeAttempt, totalPoints } from "./logic.js";
+import { gradeAttempt, totalPoints, weeklyPoints, weekKey } from "./logic.js";
 import { firstName } from "./ui.js";
 
 // Make sure the user has a public leaderboard card (first name only, no phone number)
@@ -31,6 +31,8 @@ export async function refreshBoard(uid) {
     points: t.points,
     daysPassed: t.daysPassed,
     days: t.days,
+    wk: weekKey(),
+    wkPoints: weeklyPoints(snap.docs.map((d) => d.data())),
     updatedAt: serverTimestamp()
   });
 }

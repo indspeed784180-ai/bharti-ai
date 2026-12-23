@@ -4,6 +4,7 @@ import { requireLogin, isPremiumActive } from "./auth.js";
 import { db, doc, getDoc } from "./fb.js";
 import { optionOrder, hashStr, seededRandom } from "./logic.js";
 import { esc } from "./ui.js";
+import { toggleSaved, isSaved, listSaved, reportQuestion } from "./saved.js";
 
 const screen = document.getElementById("screen");
 const mode = new URLSearchParams(location.search).get("m") || "practice";
@@ -60,12 +61,15 @@ function runQuiz({ title, qs, feedback, marks, onDone }) {
         <div class="qsub">${esc(q.subject)}</div>
         <div class="qtext">${esc(q.text)}</div>${opts}
         ${feedback && done ? `<div class="expl ${picked[q.id] === q.answer ? "ok" : "bad"}"><b>${picked[q.id] === q.answer ? "Correct" : "Incorrect. Right answer: " + esc(q.options[q.answer])}</b>${q.explanation ? "<br>" + esc(q.explanation) : ""}</div>` : ""}
+        ${feedback && done ? `<div class="rowbtns"><button class="mini" id="sv">${isSaved(U.uid, q.id) ? "Saved (tap to remove)" : "Save question"}</button><button class="mini" id="rp">Report a mistake</button></div>` : ""}
         <div class="qbar">
           ${feedback ? "" : `<button id="prev" ${cur === 0 ? "disabled" : ""}>Previous</button>`}
           ${feedback ? "" : `<button id="clr">Clear</button>`}
           <button class="p" id="next" ${feedback && !done ? "disabled" : ""}>${last ? "Finish" : "Next"}</button>
         </div></div>`;
     screen.querySelectorAll("[data-o]").forEach((b) => b.onclick = () => { picked[q.id] = Number(b.dataset.o); draw(); });
+    const sv = document.getElementById("sv"); if (sv) sv.onclick = () => { sv.textContent = toggleSaved(U.uid, q) ? "Saved (tap to remove)" : "Save question"; };
+    const rp = document.getElementById("rp"); if (rp) rp.onclick = () => reportQuestion(U.uid, P, q, mode);
     const pv = document.getElementById("prev"); if (pv) pv.onclick = () => { cur--; draw(); };
     const cl = document.getElementById("clr"); if (cl) cl.onclick = () => { delete picked[q.id]; draw(); };
     document.getElementById("next").onclick = () => {
@@ -90,13 +94,16 @@ function runQuiz({ title, qs, feedback, marks, onDone }) {
         <div class="qtext" style="font-size:15px">${esc(q.text)}</div>
         ${p !== undefined && !ok ? `<div class="small">Your answer: ${esc(q.options[p])}</div>` : ""}
         <div class="small" style="color:var(--ok)">Answer: ${esc(q.options[q.answer])}</div>
-        ${q.explanation ? `<div class="small muted">${esc(q.explanation)}</div>` : ""}</div>`;
+        ${q.explanation ? `<div class="small muted">${esc(q.explanation)}</div>` : ""}
+        <div class="rowbtns"><button class="mini" data-rsv="${i}">${isSaved(U.uid, q.id) ? "Saved (tap to remove)" : "Save question"}</button><button class="mini" data-rrp="${i}">Report a mistake</button></div></div>`;
     }).join("");
     screen.innerHTML = `${top()}<div class="card" style="text-align:center">
       <div class="ring" style="background:conic-gradient(var(--accent) ${pct * 3.6}deg,#19243f 0)"><div><b>${pct}%</b><span>SCORE</span></div></div>
       <h3>${correct} correct &bull; ${wrong} wrong &bull; ${qs.length - correct - wrong} skipped</h3>
       ${marks ? `<p class="sub">${m} / ${max} marks (+${marks.c} / -${marks.n})</p>` : ""}
       <div id="after"></div></div><div class="card"><h3>Review</h3>${review}</div>`;
+    screen.querySelectorAll("[data-rsv]").forEach((b) => b.onclick = () => { b.textContent = toggleSaved(U.uid, qs[Number(b.dataset.rsv)]) ? "Saved (tap to remove)" : "Save question"; });
+    screen.querySelectorAll("[data-rrp]").forEach((b) => b.onclick = () => reportQuestion(U.uid, P, qs[Number(b.dataset.rrp)], mode));
     onDone({ correct, wrong, pct, after: document.getElementById("after") });
   }
   draw();
@@ -146,10 +153,23 @@ async function practice() {
         </div>
         <label>Number of questions</label>
         <div class="chips" id="cnt">${[10, 20, 30, 50].map((x) => `<button data-n="${x}" class="${n === x ? "on" : ""}">${x}</button>`).join("")}</div>
-        <button class="btn" id="go">Start practice</button></div>`;
+        <button class="btn" id="go">Start practice</button>
+        ${listSaved(U.uid).length ? `<button class="btn ghost" id="svd">Saved questions (${listSaved(U.uid).length})</button>` : ""}</div>`;
+    const sd = document.getElementById("svd"); if (sd) sd.onclick = savedScreen;
     document.getElementById("subj").onclick = (e) => { const b = e.target.closest("button"); if (b) { subj = b.dataset.s; setup(); } };
     document.getElementById("cnt").onclick = (e) => { const b = e.target.closest("button"); if (b) { n = Number(b.dataset.n); setup(); } };
     document.getElementById("go").onclick = start;
+  }
+  function savedScreen() {
+    const l = listSaved(U.uid);
+    screen.innerHTML = `${top()}<div class="page-title">Saved questions</div>` + (l.map((q, i) => `<div class="card review"><div class="muted small">${esc(q.subject)}</div>
+      <div class="qtext" style="font-size:15px">${esc(q.text)}</div>
+      <div class="small" style="color:var(--ok)">Answer: ${esc(q.options[q.answer])}</div>
+      ${q.explanation ? `<div class="small muted">${esc(q.explanation)}</div>` : ""}
+      <div class="rowbtns"><button class="mini" data-rm="${i}">Remove</button></div></div>`).join("") || '<div class="card muted">No saved questions.</div>') +
+      '<button class="btn ghost" id="bk">Back</button>';
+    screen.querySelectorAll("[data-rm]").forEach((b) => b.onclick = () => { toggleSaved(U.uid, l[Number(b.dataset.rm)]); savedScreen(); });
+    document.getElementById("bk").onclick = setup;
   }
   async function start() {
     const btn = document.getElementById("go"); btn.disabled = true; btn.textContent = "Preparing questions...";

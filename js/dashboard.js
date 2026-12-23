@@ -1,7 +1,7 @@
 import { requireLogin, logout, STATES } from "./auth.js";
 import { loadContext } from "./data.js";
 import { ensureBoard, ensureScore } from "./grade.js";
-import { examStates, canStartNow, DAY_MS, rewardStatus, REWARD_TAG } from "./logic.js";
+import { examStates, canStartNow, DAY_MS, rewardStatus, REWARD_TAG, streakInfo, earnedBadges, weekKey } from "./logic.js";
 import { esc, toast, firstName, fmtDate, fmtDateTime, daysLeft, tsMs, copyText } from "./ui.js";
 import {
   db, collection, getDocs, query, where, orderBy, limit, addDoc, updateDoc, doc, serverTimestamp, Timestamp
@@ -10,7 +10,7 @@ import {
 const $ = (id) => document.getElementById(id);
 const view = $("view");
 const S = { tab: "home", uid: null, profile: null, premium: false, ctx: null, states: [], board: null,
-            friends: null, top: null, payments: null, rankMode: "friends" };
+            friends: null, top: null, payments: null, rankMode: "friends", rankPeriod: "week", topWeek: null };
 
 requireLogin(async (user, profile) => {
   if (!profile) {
@@ -43,6 +43,7 @@ const fmtTime = (hhmm) => {
   const [h, m] = hhmm.split(":").map(Number);
   return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
 };
+const refDays = () => { const v = S.ctx.settings.referralDays; return v === undefined || v === "" ? 7 : Math.max(0, Number(v) || 0); };
 const planDays = () => Number(S.ctx.settings.planDays) || 30;
 const price = () => Number(S.ctx.settings.price) || 0;
 
@@ -108,6 +109,23 @@ function qCount(m) {
 }
 
 const isReward = (p) => p.utr === REWARD_TAG;
+
+function streakCard() {
+  if (!S.premium && !S.ctx.sessions.length) return "";
+  const st = streakInfo(S.ctx.sessions);
+  const msg = st.today ? "You took today's exam. Come back tomorrow to keep it going." : st.current ? "Take today's exam to keep your streak alive." : "Take an exam today to start a new streak.";
+  return `<div class="card streak"><div><span class="chip gold">STREAK</span><p class="sub" style="margin:8px 0 0">${msg}</p></div>
+    <div style="text-align:right"><b class="n">${st.current}</b><div class="muted small">day${st.current === 1 ? "" : "s"} &bull; best ${st.best}</div></div></div>`;
+}
+
+function renewCard() {
+  if (!S.premium || isTrial()) return "";
+  const d = daysLeft(expMs());
+  if (d > 3) return "";
+  return `<div class="card warn"><h3>Your plan ends ${d <= 0 ? "today" : "in " + d + " day" + (d === 1 ? "" : "s")}</h3>
+    <p class="sub">Renew now so you do not miss a day. Your points, streak and rank stay with you.</p>
+    <button class="btn" data-go="account">Renew now</button></div>`;
+}
 
 function rewardCard() {
   if ((!S.premium && !expMs()) || isTrial()) return "";
@@ -203,7 +221,9 @@ function viewHome() {
     <div class="page-title">Hello, ${esc(firstName(S.profile.name))} 👋</div>
     ${s.announcement ? `<div class="card"><span class="chip info">NOTICE</span><p style="margin:8px 0 0">${esc(s.announcement)}</p></div>` : ""}
     ${sub}
+    ${renewCard()}
     ${rewardCard()}
+    ${streakCard()}
     <div class="card"><div class="muted small" style="margin-bottom:6px">${S.premium ? "NEXT EXAM" : "EXAMS"}</div>${nextAction().html}</div>
     ${zone}
     <div class="grid3">
@@ -262,14 +282,16 @@ function viewExams() {
 // ---------------------------------------------------------------- RANKING
 async function loadRank() {
   try {
-    const [f, t] = await Promise.all([
+    const [f, t, w] = await Promise.all([
       getDocs(query(collection(db, "board"), where("referrerUid", "==", S.uid))),
-      getDocs(query(collection(db, "board"), orderBy("points", "desc"), limit(20)))
+      getDocs(query(collection(db, "board"), orderBy("points", "desc"), limit(20))),
+      getDocs(query(collection(db, "board"), orderBy("wkPoints", "desc"), limit(50)))
     ]);
     S.friends = f.docs.map((d) => ({ id: d.id, ...d.data() }));
     S.top = t.docs.map((d) => ({ id: d.id, ...d.data() }));
+    S.topWeek = w.docs.map((d) => ({ id: d.id, ...d.data() }));
   } catch (e) {
-    S.friends = S.friends || []; S.top = S.top || [];
+    S.friends = S.friends || []; S.top = S.top || []; S.topWeek = S.topWeek || [];
     toast("Could not load the ranking.", "err");
   }
 }
@@ -278,26 +300,32 @@ async function viewRank() {
   view.innerHTML = '<div class="page-title">Ranking</div><div class="card muted">Loading...</div>';
   if (!S.top) await loadRank();
   if (S.tab !== "rank") return;
-  const me = { id: S.uid, name: firstName(S.profile.name), state: S.profile.state, points: S.board.points || 0, daysPassed: S.board.daysPassed || 0 };
+  const WK = weekKey(), week = S.rankPeriod === "week";
+  const pv = (r) => (week ? (r.wk === WK ? r.wkPoints || 0 : 0) : r.points || 0);
+  const me = { id: S.uid, name: firstName(S.profile.name), state: S.profile.state, points: S.board.points || 0, daysPassed: S.board.daysPassed || 0, wk: S.board.wk, wkPoints: S.board.wkPoints };
   let rows;
   if (S.rankMode === "friends") {
-    rows = [...S.friends, me].sort((a, b) => (b.points || 0) - (a.points || 0));
+    rows = [...S.friends.filter((f) => f.id !== S.uid), me];
   } else {
-    rows = [...S.top];
-    if (!rows.some((r) => r.id === S.uid)) rows.push(me);
+    rows = [...(week ? S.topWeek.filter((r) => r.wk === WK && r.id !== S.uid).slice(0, 20) : S.top.filter((r) => r.id !== S.uid)), me];
   }
+  rows.sort((a, b) => pv(b) - pv(a));
+  const myPos = rows.findIndex((r) => r.id === S.uid) + 1;
   const body = rows.map((r, i) => `<div class="item ${r.id === S.uid ? "me" : ""}">
       <div style="display:flex;align-items:center;gap:8px"><span class="rank">${i + 1}</span>
       <div><div class="t">${esc(r.name)}${r.id === S.uid ? " (You)" : ""}</div><div class="s">${esc(r.state || "")} &bull; ${r.daysPassed || 0} days cleared</div></div></div>
-      <b>${r.points || 0}</b></div>`).join("");
+      <b>${pv(r)}</b></div>`).join("");
   const empty = S.rankMode === "friends" && !S.friends.length ?
     '<p class="sub" style="margin-top:10px">No friends have joined yet. Share your referral code from the Refer tab.</p>' : "";
   view.innerHTML = `<div class="page-title">Ranking</div>
-    <div class="tabs"><button class="tab ${S.rankMode === "friends" ? "active" : ""}" data-m="friends">My friends</button>
+    <div class="tabs"><button class="tab ${week ? "active" : ""}" data-p="week">This week</button>
+    <button class="tab ${!week ? "active" : ""}" data-p="all">All time</button></div>
+    <div class="tabs" style="margin-top:8px"><button class="tab ${S.rankMode === "friends" ? "active" : ""}" data-m="friends">My friends</button>
     <button class="tab ${S.rankMode === "all" ? "active" : ""}" data-m="all">Top 20</button></div>
     <div class="card">${body}${empty}</div>
-    <p class="muted small">Points = marks scored + ${20} bonus for every day you pass.</p>`;
+    <p class="muted small">${week ? "Weekly points reset every Monday." : "Points = marks scored + 20 bonus for every day you pass."}${S.rankMode === "all" && !S.top.some((r) => r.id === S.uid) && !week ? "" : ""}</p>`;
   view.querySelectorAll("[data-m]").forEach((b) => { b.onclick = () => { S.rankMode = b.dataset.m; viewRank(); }; });
+  view.querySelectorAll("[data-p]").forEach((b) => { b.onclick = () => { S.rankPeriod = b.dataset.p; viewRank(); }; });
 }
 
 // ---------------------------------------------------------------- REFER
@@ -316,6 +344,7 @@ async function viewRefer() {
       <div style="margin-top:6px">${days || '<span class="muted small">No exam taken yet</span>'}</div></div><b>${f.points || 0}</b></div>`;
   }).join("");
   view.innerHTML = `<div class="page-title">Refer friends</div>
+    ${refDays() ? `<div class="card"><span class="chip ok">REWARD</span><h3 style="margin-top:8px">Get ${refDays()} free days</h3><p class="sub" style="margin-bottom:0">When a friend you referred subscribes, ${refDays()} days are added to your plan.</p></div>` : ""}
     <div class="card gold"><h3>Your referral code</h3>
       <div class="copybox"><b>${esc(code)}</b><button class="btn sm" id="cp">Copy</button></div>
       <a class="btn" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(text)}">Share on WhatsApp</a>
@@ -370,6 +399,7 @@ async function viewAccount() {
   view.innerHTML = `<div class="page-title">Account</div>
     <div class="card"><h3>${esc(S.profile.name)}</h3><div class="muted small">+91 ${esc(S.profile.phone)}</div>
       <div style="margin-top:8px">${S.premium ? `<span class="chip ok">Premium until ${fmtDate(expMs())}</span>` : '<span class="chip bad">No active plan</span>'}</div></div>
+    ${progressCard()}
     ${sub}${payHist}
     <div class="card"><h3>Profile and exam time</h3>
       <label for="pName">Name</label><input id="pName" maxlength="60" value="${esc(S.profile.name)}">
@@ -377,6 +407,7 @@ async function viewAccount() {
       <label for="pTime">Daily exam time</label><input id="pTime" type="time" value="${esc(examTime())}">
       <div class="hint">Your daily exam opens at this time. Each exam stays open for its full duration once you start it.</div>
       <button class="btn" id="saveP">Save changes</button></div>
+    ${appCard()}
     ${support}
     <button class="btn ghost" id="lo">Log out</button>
     <div class="foot"><a href="privacy.html">Privacy Policy</a>&bull;<a href="terms.html">Terms of Use</a>&bull;<a href="help.html">Help and FAQ</a></div>`;
@@ -385,6 +416,36 @@ async function viewAccount() {
   $("saveP").onclick = saveProfile;
   if ($("cu")) $("cu").onclick = () => copyText(s.upiId);
   if ($("paySend")) $("paySend").onclick = submitPayment;
+  bindAppCard();
+}
+
+function progressCard() {
+  const st = streakInfo(S.ctx.sessions), bd = earnedBadges({ scores: S.ctx.scores, sessions: S.ctx.sessions });
+  const best = S.ctx.scores.reduce((a, b) => Math.max(a, b.percent || 0), 0);
+  return `<div class="card"><h3>Your progress</h3>
+    <div class="grid3" style="margin-top:10px">
+      <div class="stat"><b>${S.board.points || 0}</b><span>Points</span></div>
+      <div class="stat"><b>${S.board.daysPassed || 0}</b><span>Days cleared</span></div>
+      <div class="stat"><b>${st.current}</b><span>Day streak</span></div></div>
+    <p class="muted small" style="margin:10px 0 0">Best score ${best ? Math.round(best) + "%" : "-"} &bull; Best streak ${st.best} &bull; Badges ${bd.filter((b) => b.on).length} of ${bd.length}</p>
+    <div class="badges">${bd.map((b) => `<div class="badge ${b.on ? "on" : ""}"><i>${b.icon}</i>${esc(b.name)}</div>`).join("")}</div></div>`;
+}
+
+function appCard() {
+  const theme = (() => { try { return localStorage.getItem("bharti_theme") || "dark"; } catch (e) { return "dark"; } })();
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const inst = window.__bi ? '<button class="btn" id="instGo" style="margin-top:10px">Install the app</button>'
+    : `<p class="sub" style="margin:10px 0 0">${ios ? "To install: tap the Share button in Safari, then Add to Home Screen." : "To install: open the browser menu and choose Install app or Add to Home screen."}</p>`;
+  return `<div class="card"><h3>App and display</h3>
+    <label>Theme</label><div class="seg"><button data-th="dark" class="${theme === "dark" ? "on" : ""}">Dark</button><button data-th="light" class="${theme === "light" ? "on" : ""}">Light</button></div>${inst}</div>`;
+}
+function bindAppCard() {
+  view.querySelectorAll("[data-th]").forEach((b) => b.onclick = () => {
+    try { localStorage.setItem("bharti_theme", b.dataset.th); } catch (e) { /* ignore */ }
+    document.documentElement.setAttribute("data-theme", b.dataset.th);
+    view.querySelectorAll("[data-th]").forEach((x) => x.classList.toggle("on", x === b));
+  });
+  if ($("instGo")) $("instGo").onclick = async () => { try { window.__bi.prompt(); await window.__bi.userChoice; } catch (e) { /* ignore */ } };
 }
 
 async function saveProfile() {

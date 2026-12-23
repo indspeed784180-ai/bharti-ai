@@ -39,3 +39,11 @@ export async function copyText(text) {
     toast("Could not copy. Please copy it manually.", "err");
   }
 }
+
+// Installable app: register the service worker and keep the install prompt for the Account page
+try {
+  window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); window.__bi = e; });
+  if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+    navigator.serviceWorker.register(new URL("../sw.js", import.meta.url).href).catch(() => {});
+  }
+} catch (e) { /* not supported */ }
