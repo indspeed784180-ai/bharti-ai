@@ -11,7 +11,7 @@ import { esc, toast, fmtDate, fmtDateTime, tsMs } from "../js/ui.js";
 
 const $ = (id) => document.getElementById(id);
 const say = (t, k) => { $("msg").textContent = t || ""; $("msg").className = "msg " + (k || ""); };
-const A = { tab: "overview", users: [], payments: [], metas: [], board: {}, settings: {}, filter: "all", q: "", pfilter: "pending", preview: null };
+const A = { tab: "overview", users: [], payments: [], reports: [], rfilter: "open", metas: [], board: {}, settings: {}, filter: "all", q: "", pfilter: "pending", preview: null };
 
 $("loginForm").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -48,6 +48,10 @@ async function loadAll() {
     A.metas = ms.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => a.dayNumber - b.dayNumber);
     A.board = Object.fromEntries(bs.docs.map((d) => [d.id, d.data()]));
     A.settings = st.exists() ? st.data() : {};
+    try {
+      const rs = await getDocs(query(collection(db, "reports"), orderBy("createdAt", "desc"), limit(200)));
+      A.reports = rs.docs.map((d) => ({ id: d.id, ...d.data(), at: tsMs(d.data().createdAt) }));
+    } catch (e) { A.reports = []; }
     say("");
     draw();
   } catch (err) {
@@ -66,7 +70,7 @@ const money = (n) => "₹" + Number(n || 0).toLocaleString("en-IN");
 
 function draw() {
   $("tabs").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.t === A.tab));
-  ({ overview, users, payments, exams, content, settings })[A.tab]();
+  ({ overview, users, payments, exams, content, reports, settings })[A.tab]();
 }
 
 // ------------------------------------------------------------ OVERVIEW
@@ -82,7 +86,7 @@ function overview() {
   $("content").innerHTML = `
     <div class="agrid">
       ${tile(A.users.length, "Total users")}${tile(active.length, "Active subscribers")}${tile(newToday, "New today")}
-      ${tile(pend.length, "Pending payments")}${tile(money(revenue), "Revenue (approved)")}${tile(A.metas.filter((m) => m.status === "live").length, "Live exams")}
+      ${tile(pend.length, "Pending payments")}${tile(money(revenue), "Revenue (approved)")}${tile(A.metas.filter((m) => m.status === "live").length, "Live exams")}${tile(A.reports.filter((r) => r.status === "open").length, "Open reports")}
     </div>
     <div class="card"><h3>Expiring in 7 days (${soon.length})</h3>
       ${soon.map((u) => `<div class="item"><div><div class="t">${esc(u.name)}</div><div class="s">${esc(u.phone)}</div></div><span class="chip bad">${left(u)} days left</span></div>`).join("") || '<p class="sub">No one is expiring soon.</p>'}</div>
@@ -166,6 +170,13 @@ function exportUsers() {
   download("bharti-ai-users.csv", rows.map((r) => r.map(csvEscape).join(",")).join("\n"));
 }
 
+async function findUser(id) {
+  const hit = A.users.find((x) => x.id === id);
+  if (hit) return hit;
+  try { const sn = await getDoc(doc(db, "users", id)); if (sn.exists()) return { id, ...sn.data(), exp: tsMs(sn.data().expiresAt) }; } catch (e) { /* not found */ }
+  return null;
+}
+
 // ------------------------------------------------------------ PAYMENTS
 function payments() {
   const list = A.payments.filter((p) => A.pfilter === "all" || p.status === A.pfilter);
@@ -191,6 +202,8 @@ function payments() {
       return;
     }
     if (!u) { toast("User not found.", "err"); return; }
+    let rewardRef = null;
+    const refDays = A.settings.referralDays === undefined ? 7 : Number(A.settings.referralDays) || 0;
     if (p.utr === REWARD_TAG) {
       let r;
       try {
@@ -200,17 +213,51 @@ function payments() {
       const line = `${p.name}: ${r.days} of ${r.need} exams cleared, average ${Math.round(r.avg)}% (needs ${r.minAvg}%).`;
       if (!r.eligible) { alert("Not eligible yet.\n\n" + line + "\n\nReject this claim, or re-grade their exams first."); return; }
       if (!confirm(`${line}\n\nGrant ${planDays()} free days?`)) return;
-    } else if (!confirm(`Approve ${money(p.amount)} from ${p.name} and add ${planDays()} days?`)) return;
+    } else {
+      if (u.referredBy && !u.refRewarded && refDays > 0 && p.amount > 0) rewardRef = await findUser(u.referredBy);
+      if (!confirm(`Approve ${money(p.amount)} from ${p.name} and add ${planDays()} days?${rewardRef ? `\n\nAlso add ${refDays} free days for ${rewardRef.name}, who referred this user.` : ""}`)) { rewardRef = null; return; }
+    }
     try {
       const base = isActive(u) ? u.exp : Date.now();
       const patch = { plan: "active", expiresAt: Timestamp.fromMillis(base + planDays() * DAY_MS) };
       if (!isActive(u)) patch.startAt = Timestamp.now();
       const batch = writeBatch(db);
+      if (rewardRef) {
+        const rb = isActive(rewardRef) ? rewardRef.exp : Date.now();
+        const rp = { plan: "active", expiresAt: Timestamp.fromMillis(rb + refDays * DAY_MS) };
+        if (!isActive(rewardRef)) rp.startAt = Timestamp.now();
+        batch.update(doc(db, "users", rewardRef.id), rp);
+        patch.refRewarded = true;
+      }
       batch.update(doc(db, "users", u.id), patch);
       batch.update(doc(db, "payments", p.id), { status: "approved", days: planDays(), reviewedAt: serverTimestamp() });
       await batch.commit();
       toast("Approved and plan activated", "ok"); await loadAll();
     } catch (err) { toast("Could not approve.", "err"); }
+  };
+}
+
+// ------------------------------------------------------------ REPORTS (wrong-question reports from users)
+function reports() {
+  const list = A.reports.filter((r) => A.rfilter === "all" || r.status === A.rfilter);
+  $("content").innerHTML = `<div class="card"><h3>Question reports</h3>
+    <p class="sub">Users report wrong answers, typos or unclear questions here. Fix the question in your CSV and upload it again, then mark the report resolved.</p>
+    <div class="filters"><select id="rf"><option value="open">Open</option><option value="resolved">Resolved</option><option value="all">All</option></select></div>
+    <div id="rlist">${list.map((r) => `<div class="row"><div><b>${esc(r.subject || "Question")}</b>
+      <span class="chip ${r.status === "open" ? "bad" : "ok"}" style="margin-left:6px">${r.status}</span></div>
+      <div class="meta">${esc(r.text)}</div>
+      <div class="meta"><b>Note:</b> ${esc(r.note || "(no note)")} &bull; ${esc(r.name || "")} &bull; ${esc(r.source || "")} &bull; ${fmtDateTime(r.at)}</div>
+      <div class="acts">${r.status === "open" ? `<button class="btn sm ok" data-a="done" data-id="${r.id}">Mark resolved</button>` : ""}
+      <button class="btn sm danger" data-a="del" data-id="${r.id}">Delete</button></div></div>`).join("") || '<p class="sub">No reports.</p>'}</div></div>`;
+  $("rf").value = A.rfilter;
+  $("rf").onchange = (e) => { A.rfilter = e.target.value; reports(); };
+  $("rlist").onclick = async (e) => {
+    const b = e.target.closest("button[data-a]"); if (!b) return;
+    try {
+      if (b.dataset.a === "del") { if (!confirm("Delete this report?")) return; await deleteDoc(doc(db, "reports", b.dataset.id)); }
+      else await updateDoc(doc(db, "reports", b.dataset.id), { status: "resolved" });
+      await loadAll();
+    } catch (err) { toast("Could not update the report.", "err"); }
   };
 }
 
@@ -552,6 +599,7 @@ function settings() {
     <label for="sUpi">UPI ID for payments</label><input id="sUpi" placeholder="yourname@bank" value="${esc(s.upiId || "")}">
     <label for="sPayee">Payee name (shown in the UPI app)</label><input id="sPayee" value="${esc(s.payeeName || "Bharti AI")}">
     <label for="sWa">Support WhatsApp number (with country code, digits only)</label><input id="sWa" placeholder="919876543210" value="${esc(s.whatsapp || "")}">
+    <label for="sRef">Free days for a referrer when their friend subscribes (0 to switch off)</label><input id="sRef" type="number" min="0" max="90" value="${esc(s.referralDays ?? 7)}">
     <label for="sCh">WhatsApp channel link</label><input id="sCh" placeholder="https://whatsapp.com/channel/..." value="${esc(s.channelUrl || "")}">
     <label for="sMail">Support email</label><input id="sMail" type="email" value="${esc(s.supportEmail || "")}">
     <label for="sAnn">Announcement (shown on every user's home screen)</label><textarea id="sAnn" maxlength="300">${esc(s.announcement || "")}</textarea>
@@ -565,6 +613,7 @@ function settings() {
       whatsapp: $("sWa").value.replace(/\D/g, ""),
       supportEmail: $("sMail").value.trim(),
       channelUrl: $("sCh").value.trim(),
+      referralDays: Math.min(90, Math.max(0, Math.floor(Number($("sRef").value) || 0))),
       announcement: $("sAnn").value.trim()
     };
     if (data.channelUrl && !/^https:\/\//i.test(data.channelUrl)) return toast("The channel link must start with https://", "err");
