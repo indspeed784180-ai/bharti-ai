@@ -351,3 +351,30 @@ table.t th { color: var(--muted); font-weight: 600; font-size: 12px; text-transf
 .foot { text-align: center; margin: 22px 0 8px; font-size: 12.5px; color: var(--muted); }
 .foot a { color: var(--muted); text-decoration: none; margin: 0 7px; }
 .foot a:hover { color: var(--accent); }
+
+/* ---------- Light theme (toggle in Account) ---------- */
+:root[data-theme="light"] {
+  --bg: #f2f5fb; --card: #ffffff; --card2: #f4f7fc; --line: #d8e0ef; --text: #14203b; --muted: #5a6a8a;
+  --accent: #c98300; --accent2: #e39a05; --accent-text: #ffffff; --danger: #d64545; --ok: #12a05f; --info: #2a6edb;
+  --shadow: 0 6px 18px rgba(20, 40, 90, .08);
+}
+:root[data-theme="light"] body { background: radial-gradient(1200px 500px at 50% -200px, #dfe8fb 0%, var(--bg) 60%) fixed, var(--bg); }
+:root[data-theme="light"] .btn { color: #fff; }
+:root[data-theme="light"] .btn.ghost { color: var(--text); }
+:root[data-theme="light"] .ring > div { background: var(--card); }
+
+/* ---------- Streak, badges, sharing, install ---------- */
+.streak { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.streak b.n { font-size: 34px; line-height: 1; color: var(--accent); }
+.badges { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+.badge { border: 1px solid var(--line); border-radius: 12px; padding: 10px 6px; text-align: center; font-size: 11.5px; color: var(--muted); background: var(--card2); }
+.badge i { display: block; font-style: normal; font-size: 22px; margin-bottom: 4px; filter: grayscale(1); opacity: .45; }
+.badge.on { color: var(--text); border-color: var(--accent); }
+.badge.on i { filter: none; opacity: 1; }
+.seg { display: flex; gap: 8px; margin-top: 8px; }
+.seg button { flex: 1; padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--card2); color: var(--text); font: inherit; cursor: pointer; }
+.seg button.on { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+.mini { background: none; border: 0; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; padding: 4px 8px; text-decoration: underline; }
+.rowbtns { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+:root[data-theme="light"] .nav { background: rgba(255, 255, 255, .94); }
+:root[data-theme="light"] .avatar { background: #e6ecf8; color: var(--text); }
