@@ -1,10 +1,10 @@
 import { requireLogin, logout, STATES } from "./auth.js";
 import { loadContext } from "./data.js";
 import { ensureBoard, ensureScore } from "./grade.js";
-import { examStates, canStartNow, DAY_MS } from "./logic.js";
+import { examStates, canStartNow, DAY_MS, rewardStatus, REWARD_TAG } from "./logic.js";
 import { esc, toast, firstName, fmtDate, fmtDateTime, daysLeft, tsMs, copyText } from "./ui.js";
 import {
-  db, collection, getDocs, query, where, orderBy, limit, addDoc, updateDoc, doc, serverTimestamp
+  db, collection, getDocs, query, where, orderBy, limit, addDoc, updateDoc, doc, serverTimestamp, Timestamp
 } from "./fb.js";
 
 const $ = (id) => document.getElementById(id);
@@ -35,6 +35,8 @@ function isActive(p) {
   return p.plan === "active" && ms && ms > Date.now();
 }
 const expMs = () => tsMs(S.profile.expiresAt);
+const TRIAL_DAYS = 3;
+const isTrial = () => !!S.profile.trialUsed && S.premium && (expMs() - startMs()) < (TRIAL_DAYS + 0.2) * DAY_MS;
 const startMs = () => tsMs(S.profile.startAt);
 const examTime = () => S.profile.examTime || "18:00";
 const fmtTime = (hhmm) => {
@@ -54,6 +56,7 @@ async function refreshAll() {
       S.ctx = await loadContext(S.uid);
     }
     S.states = examStates(S.ctx);
+    await loadPayments();
   } catch (e) {
     S.ctx = { metas: [], scores: [], sessions: [], attemptIds: [], settings: {} };
     S.states = [];
@@ -104,19 +107,67 @@ function qCount(m) {
   return (c.ALL || 0) + (c[S.profile.state] || 0) || m.questionCount || 0;
 }
 
+const isReward = (p) => p.utr === REWARD_TAG;
+
+function rewardCard() {
+  if ((!S.premium && !expMs()) || isTrial()) return "";
+  const r = rewardStatus(S.ctx.scores);
+  const claim = (S.payments || []).find((p) => isReward(p) && p.status !== "rejected");
+  const pct = Math.min(100, (r.days / r.need) * 100);
+  const head = '<span class="chip gold">CHALLENGE</span><h3 style="margin-top:8px">Win your next month free</h3>';
+  if (claim && claim.status === "approved") return `<div class="card"><span class="chip ok">REWARD EARNED</span><h3 style="margin-top:8px">Free month unlocked</h3><p class="sub" style="margin-bottom:0">Congratulations! You earned a free month by clearing all ${r.need} exams with a strong average.</p></div>`;
+  if (claim) return `<div class="card gold">${head}<p class="sub" style="margin-bottom:0">Your claim has been received. We will verify it and add your free month shortly.</p></div>`;
+  if (r.eligible) return `<div class="card gold">${head}<p class="sub">You cleared all ${r.need} exams with an average of ${Math.round(r.avg)}%. Claim your free ${planDays()} days now.</p><button class="btn" id="rwClaim">Claim free month</button></div>`;
+  const note = r.days >= r.need
+    ? `You cleared all ${r.need} exams, but your average is ${Math.round(r.avg)}%. The challenge needs ${r.minAvg}% or more.`
+    : `Clear all ${r.need} daily exams and keep your average at ${r.minAvg}% or more.`;
+  return `<div class="card">${head}<p class="sub">${note}</p><div class="bar"><i style="width:${pct}%"></i></div>
+    <div class="muted small">${r.days} of ${r.need} exams cleared${r.days ? ` &bull; Average ${Math.round(r.avg)}%` : ""}</div></div>`;
+}
+
+async function startTrial() {
+  const b = $("trialGo"); if (b) b.disabled = true;
+  const exp = Timestamp.fromMillis(Date.now() + TRIAL_DAYS * DAY_MS - 5 * 60000);
+  try {
+    await updateDoc(doc(db, "users", S.uid), { plan: "active", expiresAt: exp, startAt: serverTimestamp(), trialUsed: true });
+    S.profile = { ...S.profile, plan: "active", expiresAt: exp, startAt: Timestamp.now(), trialUsed: true };
+    S.premium = true;
+    await refreshAll();
+    toast("Your free trial has started. Enjoy!", "ok");
+    render();
+  } catch (e) { toast("Could not start the trial. Please try again.", "err"); if (b) b.disabled = false; }
+}
+
+async function claimReward() {
+  const r = rewardStatus(S.ctx.scores);
+  if (!r.eligible) return;
+  const b = $("rwClaim"); if (b) b.disabled = true;
+  try {
+    await addDoc(collection(db, "payments"), {
+      uid: S.uid, name: S.profile.name, phone: S.profile.phone,
+      amount: 0, utr: REWARD_TAG, status: "pending", createdAt: serverTimestamp()
+    });
+    await loadPayments();
+    toast("Claim sent. We will add your free month soon.", "ok");
+    render();
+  } catch (e) { toast("Could not send the claim. Please try again.", "err"); if (b) b.disabled = false; }
+}
+
 function viewHome() {
   const s = S.ctx.settings;
   let sub;
   if (S.premium) {
-    const dayNo = Math.min(planDays(), Math.floor((Date.now() - startMs()) / DAY_MS) + 1);
-    const pct = Math.min(100, (dayNo / planDays()) * 100);
-    sub = `<div class="card gold"><span class="chip gold">PREMIUM</span>
+    const total = isTrial() ? TRIAL_DAYS : planDays();
+    const dayNo = Math.min(total, Math.floor((Date.now() - startMs()) / DAY_MS) + 1);
+    const pct = Math.min(100, (dayNo / total) * 100);
+    sub = `<div class="card gold"><span class="chip gold">${isTrial() ? "FREE TRIAL" : "PREMIUM"}</span>
       <h3 style="margin-top:8px">${daysLeft(expMs())} days left</h3>
       <div class="bar"><i style="width:${pct}%"></i></div>
-      <div class="muted small">Day ${dayNo} of ${planDays()} &bull; Valid till ${fmtDate(expMs())}</div></div>`;
+      <div class="muted small">Day ${dayNo} of ${total} &bull; Valid till ${fmtDate(expMs())}</div>
+      ${isTrial() ? `<p class="sub" style="margin:10px 0 0">Enjoying it? Subscribe to keep your daily exams and practice going.</p><button class="btn" data-go="account" style="margin-top:8px">Subscribe now</button>` : ""}</div>`;
   } else if (expMs()) {
     const perDay = price() ? Math.max(1, Math.round(price() / planDays())) : 0;
-    sub = `<div class="card warn"><h3>Your premium expired on ${fmtDate(expMs())}</h3>
+    sub = `<div class="card warn"><h3>${S.profile.trialUsed && (expMs() - startMs()) < (TRIAL_DAYS + 0.2) * DAY_MS ? "Your free trial ended on " : "Your premium expired on "}${fmtDate(expMs())}</h3>
       <p class="sub">Your ${S.board.points || 0} points and rank are safe. Renew${price() ? ` for ₹${price()}${perDay ? ` (about ₹${perDay} a day)` : ""}` : ""} and carry on from where you stopped.</p>
       <ul class="perks"><li>Daily SSC exam and your streak of cleared days</li><li>Unlimited subject practice</li><li>Daily quiz and current affairs</li></ul>
       <button class="btn" data-go="account">Renew now</button></div>
@@ -130,6 +181,8 @@ function viewHome() {
       <p class="sub">A new exam every day for ${planDays()} days${price() ? ` for just ₹${price()}${perDay ? ` (about ₹${perDay} a day)` : ""}` : ""}.</p>
       <ul class="perks"><li>${planDays()} SSC-pattern exams, a different paper for every user</li><li>Unlimited practice by subject with instant answers</li><li>Daily quiz and current affairs</li><li>Live ranking, and points you earn with friends</li></ul>
       <button class="btn" data-go="account">Subscribe now</button></div>
+      ${S.profile.trialUsed ? "" : `<div class="card"><span class="chip ok">FREE TRIAL</span><h3 style="margin-top:8px">Try everything free for ${TRIAL_DAYS} days</h3>
+      <p class="sub">Full access to the daily exams, practice and quiz. No payment needed.</p><button class="btn" id="trialGo">Start my ${TRIAL_DAYS}-day free trial</button></div>`}
       <a class="card" href="practice.html?m=demo" style="display:block;text-decoration:none;color:inherit"><span class="chip ok">FREE</span>
       <h3 style="margin-top:8px">Try a free demo exam</h3>
       <p class="sub" style="margin-bottom:0">10 questions in the real exam style. See your score and the explanations in 5 minutes.</p></a>`;
@@ -150,6 +203,7 @@ function viewHome() {
     <div class="page-title">Hello, ${esc(firstName(S.profile.name))} 👋</div>
     ${s.announcement ? `<div class="card"><span class="chip info">NOTICE</span><p style="margin:8px 0 0">${esc(s.announcement)}</p></div>` : ""}
     ${sub}
+    ${rewardCard()}
     <div class="card"><div class="muted small" style="margin-bottom:6px">${S.premium ? "NEXT EXAM" : "EXAMS"}</div>${nextAction().html}</div>
     ${zone}
     <div class="grid3">
@@ -157,11 +211,14 @@ function viewHome() {
       <div class="stat"><b>${S.board.daysPassed || 0}</b><span>Days cleared</span></div>
       <div class="stat"><b>${best ? Math.round(best) + "%" : "-"}</b><span>Best score</span></div>
     </div>
+    ${s.channelUrl ? `<a class="card" target="_blank" rel="noopener" href="${esc(s.channelUrl)}" style="display:block;text-decoration:none;color:inherit"><span class="chip ok">COMMUNITY</span><h3 style="margin-top:8px">Join our WhatsApp channel</h3><p class="sub" style="margin-bottom:0">Exam alerts, study tips and current affairs. Tap to join.</p></a>` : ""}
     ${recent.length ? `<div class="card"><h3>Recent results</h3>${recent.map((r) => `
       <a class="item" style="text-decoration:none;color:inherit" href="result.html?s=${encodeURIComponent(r.id)}">
         <div><div class="t">Day ${r.dayNumber} &bull; Attempt ${r.attemptNo}</div><div class="s">${r.correct} correct &bull; ${r.wrong} wrong &bull; ${r.skipped} skipped</div></div>
         <span class="chip ${r.passed ? "ok" : "bad"}">${Math.round(r.percent)}% ${r.passed ? "Passed" : "Failed"}</span></a>`).join("")}</div>` : ""}`;
   bindGo();
+  if ($("rwClaim")) $("rwClaim").onclick = claimReward;
+  if ($("trialGo")) $("trialGo").onclick = startTrial;
 }
 
 function bindGo() {
@@ -283,7 +340,7 @@ async function viewAccount() {
   if (!S.payments) await loadPayments();
   if (S.tab !== "account") return;
   const s = S.ctx.settings;
-  const pending = S.payments.find((p) => p.status === "pending");
+  const pending = S.payments.find((p) => p.status === "pending" && !isReward(p));
   const upi = s.upiId ? `upi://pay?pa=${encodeURIComponent(s.upiId)}&pn=${encodeURIComponent(s.payeeName || "Bharti AI")}&am=${price()}&cu=INR&tn=${encodeURIComponent("Bharti AI subscription")}` : "";
 
   let sub;
@@ -302,10 +359,11 @@ async function viewAccount() {
   }
 
   const payHist = S.payments.length ? `<div class="card"><h3>Payment history</h3>${S.payments.map((p) => `
-    <div class="item"><div><div class="t">₹${p.amount} &bull; ${esc(p.utr)}</div><div class="s">${fmtDateTime(p.at)}</div></div>
+    <div class="item"><div><div class="t">${isReward(p) ? "Free month reward claim" : `₹${p.amount} &bull; ${esc(p.utr)}`}</div><div class="s">${fmtDateTime(p.at)}</div></div>
     <span class="chip ${p.status === "approved" ? "ok" : p.status === "rejected" ? "bad" : "info"}">${p.status}</span></div>`).join("")}</div>` : "";
 
-  const support = (s.whatsapp || s.supportEmail) ? `<div class="card"><h3>Support</h3>
+  const support = (s.whatsapp || s.supportEmail || s.channelUrl) ? `<div class="card"><h3>Support and community</h3>
+    ${s.channelUrl ? `<a class="btn" target="_blank" rel="noopener" href="${esc(s.channelUrl)}">Join our WhatsApp channel</a>` : ""}
     ${s.whatsapp ? `<a class="btn ghost" target="_blank" rel="noopener" href="https://wa.me/${esc(s.whatsapp)}">Chat on WhatsApp</a>` : ""}
     ${s.supportEmail ? `<a class="btn ghost" href="mailto:${esc(s.supportEmail)}">Email support</a>` : ""}</div>` : "";
 
@@ -320,7 +378,8 @@ async function viewAccount() {
       <div class="hint">Your daily exam opens at this time. Each exam stays open for its full duration once you start it.</div>
       <button class="btn" id="saveP">Save changes</button></div>
     ${support}
-    <button class="btn ghost" id="lo">Log out</button>`;
+    <button class="btn ghost" id="lo">Log out</button>
+    <div class="foot"><a href="privacy.html">Privacy Policy</a>&bull;<a href="terms.html">Terms of Use</a>&bull;<a href="help.html">Help and FAQ</a></div>`;
 
   $("lo").onclick = doLogout;
   $("saveP").onclick = saveProfile;

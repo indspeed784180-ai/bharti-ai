@@ -58,6 +58,22 @@ export function examStates(ctx, now = Date.now()) {
   });
 }
 
+// ---------- Free-month reward ----------
+export const REWARD_TAG = "FREE-REWARD";
+export const REWARD_DAYS = 30;   // clear every exam from Day 1 to this day
+export const REWARD_AVG = 80;    // and keep the average score at or above this percent
+// Uses each day's best score. Only days 1..REWARD_DAYS count.
+export function rewardStatus(scores, need = REWARD_DAYS, minAvg = REWARD_AVG) {
+  const best = {};
+  (scores || []).forEach((s) => {
+    if (!s.passed || !(s.dayNumber >= 1 && s.dayNumber <= need)) return;
+    best[s.dayNumber] = Math.max(best[s.dayNumber] ?? 0, Number(s.percent) || 0);
+  });
+  const days = Object.keys(best).length;
+  const avg = days ? Object.values(best).reduce((a, b) => a + b, 0) / days : 0;
+  return { need, minAvg, days, avg, eligible: days >= need && avg >= minAvg };
+}
+
 // ---------- CSV ----------
 export function parseCSV(text) {
   text = String(text || "").replace(/^﻿/, "");
