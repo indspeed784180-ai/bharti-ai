@@ -1,7 +1,8 @@
 import { requireLogin } from "./auth.js";
 import { loadContext } from "./data.js";
 import { ensureScore } from "./grade.js";
-import { examStates, canStartNow, buildPaper, optionOrder } from "./logic.js";
+import { examStates, trackCtx, canStartNow, buildPaper, optionOrder, localize, dispDay, trackOfMeta, isAssam } from "./logic.js";
+import { getLang, setLang, langBtnLabel } from "./lang.js";
 import { esc, toast, firstName } from "./ui.js";
 import { db, doc, getDoc, setDoc, serverTimestamp } from "./fb.js";
 
@@ -37,9 +38,12 @@ requireLogin(async (u, p) => {
   const premium = p.plan === "active" && p.expiresAt && p.expiresAt.toMillis() > Date.now();
   let ctx;
   try { ctx = await loadContext(u.uid); } catch (e) { screen.innerHTML = '<div class="card">Could not load the exam. Check your connection and reload.</div>'; return; }
-  const st = examStates(ctx).find((s) => s.meta.id === examId);
+  const em = ctx.metas.find((m) => m.id === examId);
+  if (!em) return back();
+  const st = examStates(trackCtx(ctx, trackOfMeta(em))).find((s) => s.meta.id === examId);
   if (!st) return back();
   meta = st.meta;
+  if (trackOfMeta(meta) !== "ssc" && !isAssam(p)) return back();
   seed = u.uid + "|" + meta.id;
 
   if (st.status === "inprogress") { session = st.last; return begin(); }
@@ -58,7 +62,7 @@ function intro(st) {
     : "";
   screen.innerHTML = `
     <div class="topbar"><a class="btn sm ghost" href="dashboard.html">&larr; Back</a><div class="logo"><i class="mark"></i>BHARTI <span>AI</span></div></div>
-    <div class="page-title">Day ${meta.dayNumber}: ${esc(meta.title)}</div>
+    <div class="page-title">Day ${dispDay(meta.dayNumber)}: ${esc(meta.title)}</div>
     <div class="card">
       <div class="grid2">
         <div class="stat"><b>${paperSize()}</b><span>Questions</span></div>
@@ -85,7 +89,7 @@ async function start() {
   const btn = document.getElementById("go"); btn.disabled = true; btn.textContent = "Starting...";
   try {
     const ctx = await loadContext(user.uid); // re-check right before starting
-    const st = examStates(ctx).find((s) => s.meta.id === examId);
+    const st = examStates(trackCtx(ctx, trackOfMeta(meta))).find((s) => s.meta.id === examId);
     if (!st || !["ready", "retry"].includes(st.status)) return back();
     const attemptNo = (st.last ? st.last.attemptNo : 0) + 1;
     const id = `${user.uid}_${meta.id}_a${attemptNo}`;
@@ -155,11 +159,12 @@ const counts = () => {
 
 function draw() {
   if (!questions.length) { screen.innerHTML = '<div class="card">No questions are available for this exam.</div>'; return; }
-  const q = questions[cur];
-  seen[q.id] = 1;
+  const q0 = questions[cur];
+  seen[q0.id] = 1;
+  const lang = getLang(profile), q = localize(q0, lang);
   const ord = orders[q.id];
   const inSubj = questions.filter((x) => x.subject === q.subject);
-  const posInSubj = inSubj.indexOf(q) + 1;
+  const posInSubj = inSubj.indexOf(q0) + 1;
   const tabs = subjects.map((s) => {
     const list = questions.filter((x) => x.subject === s);
     const done = list.filter((x) => resp[x.id] !== undefined).length;
@@ -169,8 +174,9 @@ function draw() {
     <button class="opt ${resp[q.id] === orig ? "sel" : ""}" data-o="${orig}"><span class="l">${"ABCD"[k]}</span><span>${esc(q.options[orig])}</span></button>`).join("");
   const c = counts();
   screen.innerHTML = `
-    <div class="exam-top"><div class="ttl">Day ${meta.dayNumber}: ${esc(meta.title)}<small>${esc(firstName(profile.name))}</small></div>
+    <div class="exam-top"><div class="ttl">Day ${dispDay(meta.dayNumber)}: ${esc(meta.title)}<small>${esc(firstName(profile.name))}</small></div>
       <div class="timer" id="timer">--:--</div>
+      ${isAssam(profile) ? `<button class="btn sm ghost" id="lang">${langBtnLabel(profile)}</button>` : ""}
       <button class="btn sm" id="sub">Submit</button></div>
     <div class="subj-tabs">${tabs}</div>
     <div class="card">
@@ -200,6 +206,8 @@ function draw() {
   document.getElementById("clr").onclick = () => { delete resp[q.id]; save(); draw(); };
   document.getElementById("pal").onclick = palette;
   document.getElementById("sub").onclick = confirmSubmit;
+  const lg = document.getElementById("lang");
+  if (lg) lg.onclick = () => { setLang(getLang(profile) === "as" ? "en" : "as"); draw(); };
 }
 
 function sheet(html) {

@@ -1,7 +1,8 @@
 import { requireLogin, logout, STATES } from "./auth.js";
 import { loadContext } from "./data.js";
 import { ensureBoard, ensureScore } from "./grade.js";
-import { examStates, canStartNow, DAY_MS, rewardStatus, REWARD_TAG, streakInfo, earnedBadges, weekKey } from "./logic.js";
+import { examStates, trackCtx, dispDay, trackOfDay, TRACKS, tracksFor, isAssam, canStartNow, DAY_MS, rewardStatus, REWARD_TAG, streakInfo, earnedBadges, weekKey } from "./logic.js";
+import { getTrack, setTrack } from "./lang.js";
 import { esc, toast, firstName, fmtDate, fmtDateTime, daysLeft, tsMs, copyText } from "./ui.js";
 import {
   db, collection, getDocs, query, where, orderBy, limit, addDoc, updateDoc, doc, serverTimestamp, Timestamp
@@ -10,7 +11,7 @@ import {
 const $ = (id) => document.getElementById(id);
 const view = $("view");
 const S = { tab: "home", uid: null, profile: null, premium: false, ctx: null, states: [], board: null,
-            friends: null, top: null, payments: null, rankMode: "friends", rankPeriod: "week", topWeek: null };
+            friends: null, top: null, payments: null, rankMode: "friends", rankPeriod: "week", topWeek: null, track: "ssc" };
 
 requireLogin(async (user, profile) => {
   if (!profile) {
@@ -21,6 +22,7 @@ requireLogin(async (user, profile) => {
   S.uid = user.uid;
   S.profile = profile;
   S.premium = isActive(profile);
+  S.track = getTrack(profile, user.uid);
   document.querySelectorAll(".nav button").forEach((b) => {
     b.onclick = () => { S.tab = b.dataset.tab; history.replaceState(null, "", "#" + S.tab); render(); };
   });
@@ -56,7 +58,7 @@ async function refreshAll() {
       for (const id of unscored) { try { await ensureScore(S.uid, id); } catch (e) { /* retry next time */ } }
       S.ctx = await loadContext(S.uid);
     }
-    S.states = examStates(S.ctx);
+    S.states = examStates(trackCtx(S.ctx, S.track));
     await loadPayments();
   } catch (e) {
     S.ctx = { metas: [], scores: [], sessions: [], attemptIds: [], settings: {} };
@@ -80,10 +82,10 @@ async function doLogout() { await logout(); location.href = "index.html"; }
 // ---------------------------------------------------------------- HOME
 function nextAction() {
   const st = S.states.find((x) => !["passed"].includes(x.status));
-  if (!S.ctx.metas.length) return { html: '<p class="sub">No exams have been published yet. Please check back soon.</p>' };
+  if (!S.states.length) return { html: '<p class="sub">No exams have been published for this course yet. Please check back soon.</p>' };
   if (!st) return { html: '<p class="sub">You have cleared every exam published so far. Great work! New exams will appear here.</p>' };
   const m = st.meta;
-  const head = `<h3>Day ${m.dayNumber}: ${esc(m.title)}</h3><p class="sub">${qCount(m)} questions &bull; ${m.durationMin} min &bull; Pass mark ${m.passPercent}%</p>`;
+  const head = `<h3>Day ${dispDay(m.dayNumber)}: ${esc(m.title)}</h3><p class="sub">${qCount(m)} questions &bull; ${m.durationMin} min &bull; Pass mark ${m.passPercent}%</p>`;
   if (!S.premium) return { html: head + '<p class="sub">Subscribe to take this exam.</p><button class="btn" data-go="account">Subscribe now</button>' };
   const go = `exam.html?e=${encodeURIComponent(m.id)}`;
   if (st.status === "inprogress") return { html: head + `<p class="sub">Your exam is in progress.</p><a class="btn" href="${go}">Resume exam</a>` };
@@ -224,7 +226,7 @@ function viewHome() {
     ${renewCard()}
     ${rewardCard()}
     ${streakCard()}
-    <div class="card"><div class="muted small" style="margin-bottom:6px">${S.premium ? "NEXT EXAM" : "EXAMS"}</div>${nextAction().html}</div>
+    <div class="card"><div class="muted small" style="margin-bottom:6px">${S.premium ? "NEXT EXAM" : "EXAMS"}</div>${trackBar()}${nextAction().html}</div>
     ${zone}
     <div class="grid3">
       <div class="stat"><b>${S.board.points || 0}</b><span>Points</span></div>
@@ -234,11 +236,26 @@ function viewHome() {
     ${s.channelUrl ? `<a class="card" target="_blank" rel="noopener" href="${esc(s.channelUrl)}" style="display:block;text-decoration:none;color:inherit"><span class="chip ok">COMMUNITY</span><h3 style="margin-top:8px">Join our WhatsApp channel</h3><p class="sub" style="margin-bottom:0">Exam alerts, study tips and current affairs. Tap to join.</p></a>` : ""}
     ${recent.length ? `<div class="card"><h3>Recent results</h3>${recent.map((r) => `
       <a class="item" style="text-decoration:none;color:inherit" href="result.html?s=${encodeURIComponent(r.id)}">
-        <div><div class="t">Day ${r.dayNumber} &bull; Attempt ${r.attemptNo}</div><div class="s">${r.correct} correct &bull; ${r.wrong} wrong &bull; ${r.skipped} skipped</div></div>
+        <div><div class="t">${trackOfDay(r.dayNumber) === "ssc" ? "" : TRACKS[trackOfDay(r.dayNumber)].name + " &bull; "}Day ${dispDay(r.dayNumber)} &bull; Attempt ${r.attemptNo}</div><div class="s">${r.correct} correct &bull; ${r.wrong} wrong &bull; ${r.skipped} skipped</div></div>
         <span class="chip ${r.passed ? "ok" : "bad"}">${Math.round(r.percent)}% ${r.passed ? "Passed" : "Failed"}</span></a>`).join("")}</div>` : ""}`;
-  bindGo();
+  bindGo(); bindTrack();
   if ($("rwClaim")) $("rwClaim").onclick = claimReward;
   if ($("trialGo")) $("trialGo").onclick = startTrial;
+}
+
+// Course switcher. Only users from Assam see it (everyone else just has the SSC course).
+function trackBar() {
+  if (!isAssam(S.profile)) return "";
+  return `<div class="seg" id="trk">${tracksFor(S.profile).map((t) => `<button data-t="${t}" class="${S.track === t ? "on" : ""}">${esc(TRACKS[t].name)}</button>`).join("")}</div>`;
+}
+function bindTrack() {
+  const el = $("trk"); if (!el) return;
+  el.onclick = (e) => {
+    const b = e.target.closest("button[data-t]"); if (!b || b.dataset.t === S.track) return;
+    S.track = b.dataset.t; setTrack(S.uid, S.track);
+    S.states = examStates(trackCtx(S.ctx, S.track));
+    render();
+  };
 }
 
 function bindGo() {
@@ -250,7 +267,8 @@ function bindGo() {
 // ---------------------------------------------------------------- EXAMS
 function viewExams() {
   if (!S.states.length) {
-    view.innerHTML = '<div class="page-title">Exams</div><div class="card muted">No exams have been published yet.</div>';
+    view.innerHTML = '<div class="page-title">Exams</div>' + trackBar() + '<div class="card muted">No exams have been published for this course yet.</div>';
+    bindTrack();
     return;
   }
   const banner = S.premium ? "" : `<div class="card warn"><h3>Subscription required</h3><p class="sub">Subscribe to start the daily exams.</p><button class="btn" data-go="account">Subscribe now</button></div>`;
@@ -270,13 +288,13 @@ function viewExams() {
     }
     const res = latest ? ` <a class="btn sm ghost" style="margin-top:10px" href="result.html?s=${encodeURIComponent(latest.id)}">View result</a>` : "";
     return `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center">
-      <h3 style="margin:0">Day ${m.dayNumber}</h3><span class="chip ${cls}">${label}</span></div>
+      <h3 style="margin:0">Day ${dispDay(m.dayNumber)}</h3><span class="chip ${cls}">${label}</span></div>
       <p class="sub" style="margin:6px 0 0">${esc(m.title)}</p>
       <div class="muted small">${qCount(m)} questions &bull; ${m.durationMin} min${mine.length ? ` &bull; Best ${Math.round(best)}% &bull; ${mine.length} attempt${mine.length > 1 ? "s" : ""}` : ""}</div>
       ${action}${res}</div>`;
   }).join("");
-  view.innerHTML = `<div class="page-title">Your exams</div>${banner}${cards}`;
-  bindGo();
+  view.innerHTML = `<div class="page-title">Your exams</div>${trackBar()}${banner}${cards}`;
+  bindGo(); bindTrack();
 }
 
 // ---------------------------------------------------------------- RANKING

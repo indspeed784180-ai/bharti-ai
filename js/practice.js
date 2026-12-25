@@ -2,7 +2,8 @@
 // One page, three modes: practice.html?m=practice | daily | demo
 import { requireLogin, isPremiumActive } from "./auth.js";
 import { db, doc, getDoc } from "./fb.js";
-import { optionOrder, hashStr, seededRandom } from "./logic.js";
+import { optionOrder, hashStr, seededRandom, localize, isAssam } from "./logic.js";
+import { getLang, setLang, langBtnLabel } from "./lang.js";
 import { esc } from "./ui.js";
 import { toggleSaved, isSaved, listSaved, reportQuestion } from "./saved.js";
 
@@ -47,7 +48,7 @@ function runQuiz({ title, qs, feedback, marks, onDone }) {
   const picked = {}; let cur = 0;
 
   function draw() {
-    const q = qs[cur], o = ord[q.id], done = picked[q.id] !== undefined;
+    const q0 = qs[cur], q = localize(q0, getLang(P)), o = ord[q.id], done = picked[q.id] !== undefined;
     const opts = o.map((orig, k) => {
       let cls = "";
       if (feedback && done) cls = orig === q.answer ? "right" : orig === picked[q.id] ? "wrong" : "";
@@ -56,7 +57,7 @@ function runQuiz({ title, qs, feedback, marks, onDone }) {
     }).join("");
     const last = cur === qs.length - 1;
     screen.innerHTML = `${top()}
-      <div class="card"><div class="qhead"><span>${esc(title)} &bull; ${cur + 1} of ${qs.length}</span></div>
+      <div class="card"><div class="qhead"><span>${esc(title)} &bull; ${cur + 1} of ${qs.length}</span>${isAssam(P) ? `<button class="mini" id="lang">${langBtnLabel(P)}</button>` : ""}</div>
         <div class="bar"><i style="width:${((cur + (done ? 1 : 0)) / qs.length) * 100}%"></i></div>
         <div class="qsub">${esc(q.subject)}</div>
         <div class="qtext">${esc(q.text)}</div>${opts}
@@ -68,8 +69,9 @@ function runQuiz({ title, qs, feedback, marks, onDone }) {
           <button class="p" id="next" ${feedback && !done ? "disabled" : ""}>${last ? "Finish" : "Next"}</button>
         </div></div>`;
     screen.querySelectorAll("[data-o]").forEach((b) => b.onclick = () => { picked[q.id] = Number(b.dataset.o); draw(); });
-    const sv = document.getElementById("sv"); if (sv) sv.onclick = () => { sv.textContent = toggleSaved(U.uid, q) ? "Saved (tap to remove)" : "Save question"; };
-    const rp = document.getElementById("rp"); if (rp) rp.onclick = () => reportQuestion(U.uid, P, q, mode);
+    const lg = document.getElementById("lang"); if (lg) lg.onclick = () => { setLang(getLang(P) === "as" ? "en" : "as"); draw(); };
+    const sv = document.getElementById("sv"); if (sv) sv.onclick = () => { sv.textContent = toggleSaved(U.uid, q0) ? "Saved (tap to remove)" : "Save question"; };
+    const rp = document.getElementById("rp"); if (rp) rp.onclick = () => reportQuestion(U.uid, P, q0, mode);
     const pv = document.getElementById("prev"); if (pv) pv.onclick = () => { cur--; draw(); };
     const cl = document.getElementById("clr"); if (cl) cl.onclick = () => { delete picked[q.id]; draw(); };
     document.getElementById("next").onclick = () => {
@@ -88,7 +90,8 @@ function runQuiz({ title, qs, feedback, marks, onDone }) {
     const m = marks ? correct * marks.c - wrong * marks.n : correct;
     const max = marks ? qs.length * marks.c : qs.length;
     const pct = Math.max(0, Math.round((m / max) * 100));
-    const review = qs.map((q, i) => {
+    const review = qs.map((q0, i) => {
+      const q = localize(q0, getLang(P));
       const p = picked[q.id], ok = p === q.answer;
       return `<div class="review"><div class="muted small">Q${i + 1} &bull; ${esc(q.subject)} &bull; <b style="color:var(--${p === undefined ? "muted" : ok ? "ok" : "danger"})">${p === undefined ? "Skipped" : ok ? "Correct" : "Wrong"}</b></div>
         <div class="qtext" style="font-size:15px">${esc(q.text)}</div>
@@ -124,6 +127,8 @@ const SEEN_KEY = () => "bharti_seen_" + U.uid;
 const loadSeen = () => { try { return new Set(JSON.parse(localStorage.getItem(SEEN_KEY()) || "[]")); } catch (e) { return new Set(); } };
 const saveSeen = (set) => { try { localStorage.setItem(SEEN_KEY(), JSON.stringify([...set].slice(-4000))); } catch (e) { /* ignore */ } };
 const eligible = (q) => q.state === "ALL" || q.state === P.state;
+// Subjects that exist only for one state (for example Assam GK) are hidden from everyone else
+const visibleNames = (index) => Object.keys(index).filter((s) => !index[s].only || index[s].only === P.state);
 
 // random questions of one subject, preferring ones this user has not seen lately
 async function pickFromSubject(name, sub, need, seen) {
@@ -140,7 +145,7 @@ async function pickFromSubject(name, sub, need, seen) {
 // ---------------------------------------------------------------- practice by subject
 async function practice() {
   const index = await bankIndex();
-  const names = Object.keys(index);
+  const names = visibleNames(index);
   if (!names.length) { screen.innerHTML = top() + '<div class="card">No practice questions are available yet. Please check back soon.</div>'; return; }
   let subj = "*", n = 10;
   function setup() {
@@ -198,7 +203,7 @@ async function practice() {
 // quiz on a given day and it changes every day. A quiz typed by hand for a date (daily/{date}.quiz) wins.
 const DAILY_MIX = [["General Awareness", 2], ["Quantitative Aptitude", 1], ["General Intelligence and Reasoning", 1], ["English Comprehension", 1]];
 async function autoQuiz(date, index) {
-  const names = Object.keys(index);
+  const names = visibleNames(index).filter((n) => !index[n].only);
   const qs = [];
   for (const [want, k] of DAILY_MIX) {
     const name = index[want] ? want : names[hashStr(date + want) % names.length];
@@ -208,6 +213,12 @@ async function autoQuiz(date, index) {
     const r = seededRandom(date + "|" + name + "|q");
     const list = (await readChunk(sub, c)).filter((q) => q.state === "ALL").map((q) => ({ q, k: r() })).sort((a, b) => a.k - b.k).map((x) => x.q);
     list.filter((q) => !qs.some((z) => z.id === q.id)).slice(0, k).forEach((q) => qs.push({ ...q, subject: name }));
+  }
+  // Users from Assam also get two Assam GK questions in the same daily quiz
+  if (isAssam(P) && index["Assam GK"]) {
+    const sub = index["Assam GK"], c = (hashStr(date + "|ag") % sub.chunks) + 1, r = seededRandom(date + "|ag|q");
+    (await readChunk(sub, c)).filter(eligible).map((q) => ({ q, k: r() })).sort((a, b) => a.k - b.k).slice(0, 2)
+      .forEach((x) => qs.push({ ...x.q, subject: "Assam GK" }));
   }
   return qs;
 }

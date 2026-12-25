@@ -1,6 +1,7 @@
 import { requireLogin } from "./auth.js";
 import { ensureScore } from "./grade.js";
-import { gradeAttempt, attemptQuestions, optionOrder, PASS_BONUS } from "./logic.js";
+import { gradeAttempt, attemptQuestions, optionOrder, PASS_BONUS, localize, explFor, dispDay, isAssam } from "./logic.js";
+import { getLang, setLang, langBtnLabel } from "./lang.js";
 import { esc } from "./ui.js";
 import { db, doc, getDoc } from "./fb.js";
 import { toggleSaved, isSaved, reportQuestion } from "./saved.js";
@@ -29,14 +30,15 @@ requireLogin(async (user, profile) => {
     const qs = attemptQuestions(qS.data().questions, attempt, meta);
     const keys = kS.data().answers;
     const expl = kS.data().explanations || {};
+    const explAs = kS.data().explanationsAs || {};
     const g = gradeAttempt({ meta, questions: qS.data().questions, answers: keys, attempt });
-    show({ score, meta, qs, keys, expl, attempt, g });
+    show({ score, meta, qs, keys, expl, explAs, attempt, g });
   } catch (e) {
     screen.innerHTML = '<div class="card">Could not load the result. <a href="dashboard.html">Back to home</a></div>';
   }
 });
 
-function show({ score, meta, qs, keys, expl, attempt, g }) {
+function show({ score, meta, qs, keys, expl, explAs, attempt, g }) {
   const ok = score.passed;
   const col = ok ? "var(--ok)" : "var(--danger)";
   const pct = Math.round(score.percent);
@@ -68,7 +70,7 @@ function show({ score, meta, qs, keys, expl, attempt, g }) {
   screen.innerHTML = `
     <div class="topbar"><a class="btn sm ghost" href="dashboard.html">&larr; Home</a><div class="logo"><i class="mark"></i>BHARTI <span>AI</span></div></div>
     <div class="card" style="text-align:center">
-      <div class="muted small">Day ${meta.dayNumber} &bull; Attempt ${score.attemptNo}</div>
+      <div class="muted small">Day ${dispDay(meta.dayNumber)} &bull; Attempt ${score.attemptNo}</div>
       <div class="ring" style="background:conic-gradient(${col} ${pct * 3.6}deg, #1b2540 0)"><div><b>${pct}%</b><span>${ok ? "PASSED" : "NOT PASSED"}</span></div></div>
       <div><b>${score.marks}</b> / ${score.maxMarks} marks</div>
       <div class="muted small" style="margin-top:4px">${ok ? `+${score.points} points + ${PASS_BONUS} pass bonus` : `+${score.points} points`}</div>
@@ -85,17 +87,20 @@ function show({ score, meta, qs, keys, expl, attempt, g }) {
     <div class="card"><h3>Share your result</h3><p class="sub">Make a picture of your score and share it with friends.</p>
       <button class="btn" id="shareBtn">Share my result</button></div>
     <div class="card"><h3>Review your answers</h3>
+      ${isAssam(PROFILE) ? `<button class="mini" id="rlang" style="margin-bottom:8px">${langBtnLabel(PROFILE)}</button>` : ""}
       <div class="fchips" id="fc"><button class="active" data-f="all">All</button><button data-f="wrong">Wrong</button>
       <button data-f="skipped">Skipped</button><button data-f="correct">Correct</button></div>
       <div id="rev"></div></div>
     <a class="btn" href="dashboard.html">Back to home</a>`;
 
   const draw = (f) => {
-    document.getElementById("rev").innerHTML = qs.map((q, i) => {
+    const lang = getLang(PROFILE);
+    document.getElementById("rev").innerHTML = qs.map((q0, i) => {
+      const q = localize(q0, lang);
       const r = attempt.responses ? attempt.responses[q.id] : undefined;
       const status = r === undefined || r === null ? "skipped" : r === keys[q.id] ? "correct" : "wrong";
       if (f !== "all" && f !== status) return "";
-      const ord = optionOrder(q, attempt.uid + "|" + attempt.examId);
+      const ord = optionOrder(q0, attempt.uid + "|" + attempt.examId);
       const opts = ord.map((j, k) => {
         const cls = j === keys[q.id] ? "right" : j === r ? "wrong" : "";
         return `<div class="opt ${cls}" style="cursor:default"><span class="l">${"ABCD"[k]}</span><span>${esc(q.options[j])}</span></div>`;
@@ -103,7 +108,7 @@ function show({ score, meta, qs, keys, expl, attempt, g }) {
       return `<div class="review"><div class="qhead"><span>Q${i + 1} &bull; ${esc(q.subject)}</span>
         <span class="chip ${status === "correct" ? "ok" : status === "wrong" ? "bad" : ""}">${status}</span></div>
         <div class="qtext" style="font-size:16px">${esc(q.text)}</div>${opts}
-        ${expl[q.id] ? `<div class="expl"><b>Explanation:</b> ${esc(expl[q.id])}</div>` : ""}
+        ${explFor(q.id, expl, explAs, lang) ? `<div class="expl"><b>Explanation:</b> ${esc(explFor(q.id, expl, explAs, lang))}</div>` : ""}
         <div class="rowbtns"><button class="mini" data-sv="${i}">${isSaved(UID, attempt.examId + ":" + q.id) ? "Saved (tap to remove)" : "Save question"}</button>
         <button class="mini" data-rp="${i}">Report a mistake</button></div></div>`;
     }).join("") || '<p class="sub">Nothing to show here.</p>';
@@ -111,11 +116,14 @@ function show({ score, meta, qs, keys, expl, attempt, g }) {
     document.querySelectorAll("[data-sv]").forEach((b) => b.onclick = () => { const on = toggleSaved(UID, mk(Number(b.dataset.sv))); b.textContent = on ? "Saved (tap to remove)" : "Save question"; });
     document.querySelectorAll("[data-rp]").forEach((b) => b.onclick = () => reportQuestion(UID, PROFILE, mk(Number(b.dataset.rp)), attempt.examId));
   };
-  draw("all");
+  let curF = "all";
+  draw(curF);
+  const rl = document.getElementById("rlang");
+  if (rl) rl.onclick = () => { setLang(getLang(PROFILE) === "as" ? "en" : "as"); rl.textContent = langBtnLabel(PROFILE); draw(curF); };
   document.getElementById("shareBtn").onclick = () => shareCard({ score, meta, name: PROFILE.name });
   document.querySelectorAll("#fc button").forEach((b) => b.onclick = () => {
     document.querySelectorAll("#fc button").forEach((x) => x.classList.toggle("active", x === b));
-    draw(b.dataset.f);
+    curF = b.dataset.f; draw(curF);
   });
 }
 
@@ -133,7 +141,7 @@ async function shareCard({ score, meta, name }) {
     const ok = score.passed, pct = Math.round(score.percent), F = "system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
     x.textAlign = "center";
     x.fillStyle = "#f6b93b"; x.font = `800 54px ${F}`; x.fillText("BHARTI AI", W / 2, 350);
-    x.fillStyle = "#9fb0d3"; x.font = `500 40px ${F}`; x.fillText(`Day ${meta.dayNumber} mock exam`, W / 2, 420);
+    x.fillStyle = "#9fb0d3"; x.font = `500 40px ${F}`; x.fillText(`Day ${dispDay(meta.dayNumber)} mock exam`, W / 2, 420);
     x.lineWidth = 34; x.strokeStyle = "#1b2a4d"; x.beginPath(); x.arc(W / 2, 750, 230, 0, Math.PI * 2); x.stroke();
     x.strokeStyle = ok ? "#3ecf8e" : "#ff6b6b"; x.lineCap = "round"; x.beginPath(); x.arc(W / 2, 750, 230, -Math.PI / 2, -Math.PI / 2 + (Math.PI * 2 * pct) / 100); x.stroke();
     x.fillStyle = "#ffffff"; x.font = `800 150px ${F}`; x.fillText(pct + "%", W / 2, 790);
@@ -143,7 +151,7 @@ async function shareCard({ score, meta, name }) {
     x.fillStyle = "#f6b93b"; x.font = `600 40px ${F}`; x.fillText("Practice daily SSC exams on Bharti AI", W / 2, 1270);
     const blob = await new Promise((res) => c.toBlob(res, "image/png"));
     const file = new File([blob], "bharti-ai-result.png", { type: "image/png" });
-    const text = `I scored ${pct}% in Day ${meta.dayNumber} on Bharti AI. Try the daily SSC exams: ${new URL("index.html", location.href).href}`;
+    const text = `I scored ${pct}% in Day ${dispDay(meta.dayNumber)} on Bharti AI. Try the daily SSC exams: ${new URL("index.html", location.href).href}`;
     if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], text });
     else {
       const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "bharti-ai-result.png";

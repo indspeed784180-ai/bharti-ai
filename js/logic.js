@@ -58,6 +58,43 @@ export function examStates(ctx, now = Date.now()) {
   });
 }
 
+
+// ---------- Exam tracks and question language ----------
+// Every track has its own block of day numbers, so scores, points and unlocking never mix between tracks:
+// SSC = 1..99, ADRE Grade III = 101..130, ADRE Grade IV = 201..230, Assam Police = 301..330.
+export const TRACKS = {
+  ssc:    { id: "ssc",    name: "SSC",                 offset: 0 },
+  adre3:  { id: "adre3",  name: "ADRE Grade III",      offset: 100 },
+  adre4:  { id: "adre4",  name: "ADRE Grade IV",       offset: 200 },
+  police: { id: "police", name: "Assam Police",        offset: 300 }
+};
+export const TRACK_IDS = Object.keys(TRACKS);
+export const trackOfDay = (n) => TRACK_IDS[Math.floor((Number(n) || 0) / 100)] || "ssc";
+export const trackOfMeta = (m) => (m && m.track && TRACKS[m.track] ? m.track : trackOfDay(m && m.dayNumber));
+export const dispDay = (n) => (Number(n) >= 100 ? Number(n) % 100 : Number(n));
+export const isAssam = (p) => !!p && p.state === "Assam";
+// The tracks this user may see. Assam tracks are only for users whose state is Assam.
+export const tracksFor = (p) => (isAssam(p) ? TRACK_IDS : ["ssc"]);
+
+// The part of the user's data that belongs to one track. Each track unlocks its own days and has its own "one exam a day" limit.
+export function trackCtx(ctx, track) {
+  const inTrack = (x) => trackOfDay(x.dayNumber) === track;
+  return {
+    ...ctx,
+    metas: ctx.metas.filter((m) => trackOfMeta(m) === track),
+    scores: ctx.scores.filter(inTrack),
+    sessions: ctx.sessions.filter(inTrack)
+  };
+}
+
+export const LANGS = { en: "English", as: "অসমীয়া" };
+// Returns the question in the chosen language. Falls back to English when there is no translation.
+export function localize(q, lang) {
+  if (lang !== "as" || !q || !q.as || !q.as.t || !Array.isArray(q.as.o) || q.as.o.length !== 4) return q;
+  return { ...q, text: q.as.t, options: q.as.o, explanation: q.as.e || q.explanation };
+}
+export const explFor = (id, expl, explAs, lang) => (lang === "as" && explAs && explAs[id]) || (expl && expl[id]) || "";
+
 // ---------- Free-month reward ----------
 export const REWARD_TAG = "FREE-REWARD";
 export const REWARD_DAYS = 30;   // clear every exam from Day 1 to this day
@@ -152,13 +189,14 @@ export function csvEscape(v) {
   return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
 }
 
-// Columns: subject, state, question, option A, B, C, D, correct (A-D), explanation
+// Columns: subject, state, question, option A, B, C, D, correct (A-D), explanation,
+// then optional: Assamese question, Assamese A, B, C, D, Assamese explanation
 export function buildQuestions(rows) {
-  const errors = [], questions = [], answers = {}, explanations = {};
+  const errors = [], questions = [], answers = {}, explanations = {}, explAs = {};
   let start = 0;
   if (rows[0] && /question/i.test(rows[0].join(","))) start = 1;
   for (let r = start; r < rows.length; r++) {
-    const [subject, state, text, a, b, c, d, correct, expl] = rows[r].map((x) => (x ?? "").trim());
+    const [subject, state, text, a, b, c, d, correct, expl, asT, asA, asB, asC, asD, asE] = rows[r].map((x) => (x ?? "").trim());
     const line = r + 1;
     if (!subject || !text || !a || !b || !c || !d) {
       errors.push(`Row ${line}: subject, question and all 4 options are required.`);
@@ -174,17 +212,21 @@ export function buildQuestions(rows) {
       continue;
     }
     const id = "q" + (questions.length + 1);
-    questions.push({
+    const q = {
       id,
       subject,
       state: !state || state.toUpperCase() === "ALL" ? "ALL" : state,
       text,
       options: [a, b, c, d]
-    });
+    };
+    // Optional Assamese version (columns 10 to 15). It is used only when the question and all 4 options are filled in.
+    if (asT && asA && asB && asC && asD) q.as = { t: asT, o: [asA, asB, asC, asD] };
+    questions.push(q);
     answers[id] = ci;
     if (expl) explanations[id] = expl;
+    if (asE && q.as) explAs[id] = asE;
   }
-  return { questions, answers, explanations, errors };
+  return { questions, answers, explanations, explAs, errors };
 }
 
 // ---------- Per-user paper ----------
