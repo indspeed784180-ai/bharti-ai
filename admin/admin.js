@@ -736,12 +736,18 @@ async function content() {
     say("Reading the current bank...");
     try {
       const old = mode === "add" ? await loadBank() : await loadBank().then((x) => ({ bySubj: {}, ids: x.ids }));
-      const bySubj = {}; let dup = 0, added = 0;
-      const seen = new Set();
+      const bySubj = {}; let dup = 0, added = 0, merged = 0;
+      const seen = new Map();
       const push = (q, isNew) => {
         const key = q.subject + "|" + q.text.trim().toLowerCase();
-        if (seen.has(key)) { if (isNew) dup++; return; }
-        seen.add(key); if (isNew) added++;
+        if (seen.has(key)) {
+          if (isNew) {
+            const ex = seen.get(key);
+            if (q.as && !ex.as) { ex.as = q.as; merged++; } else dup++;
+          }
+          return;
+        }
+        seen.set(key, q); if (isNew) added++;
         (bySubj[q.subject] = bySubj[q.subject] || []).push(q);
       };
       Object.entries(old.bySubj).forEach(([s, l]) => l.forEach((q) => push({ ...q, subject: s }, false)));
@@ -752,7 +758,7 @@ async function content() {
       }, true));
       const summary = Object.entries(bySubj).map(([s, l]) => `${s}: ${l.length}`).join("\n");
       say("");
-      if (!confirm(`${added} new question(s) will be added${dup ? ", " + dup + " duplicate(s) skipped" : ""}${built.errors.length ? ", " + built.errors.length + " bad row(s) skipped" : ""}.\n\nBank after upload:\n${summary}${mode === "replace" ? "\n\nThe old bank will be deleted." : ""}`)) return;
+      if (!confirm(`${added} new question(s) will be added${merged ? ", Assamese added to " + merged + " existing question(s)" : ""}${dup ? ", " + dup + " duplicate(s) skipped" : ""}${built.errors.length ? ", " + built.errors.length + " bad row(s) skipped" : ""}.\n\nBank after upload:\n${summary}${mode === "replace" ? "\n\nThe old bank will be deleted." : ""}`)) return;
       say("Uploading, please wait...");
       const ops = [], keep = new Set(["_index"]), index = {};
       Object.entries(bySubj).forEach(([s, l]) => {
