@@ -6,7 +6,7 @@ import {
   collection, getDocs, getDoc, doc, setDoc, updateDoc, deleteDoc, writeBatch, query, orderBy, limit,
   Timestamp, serverTimestamp, where
 } from "../js/fb.js";
-import { parseCSV, csvEscape, buildQuestions, gradeAttempt, totalPoints, DAY_MS, hashStr, rewardStatus, REWARD_TAG } from "../js/logic.js";
+import { parseCSV, csvEscape, buildQuestions, gradeAttempt, totalPoints, DAY_MS, hashStr, rewardStatus, REWARD_TAG, TRACKS, trackOfMeta, dispDay } from "../js/logic.js";
 import { esc, toast, fmtDate, fmtDateTime, tsMs } from "../js/ui.js";
 
 const $ = (id) => document.getElementById(id);
@@ -262,14 +262,23 @@ function reports() {
 }
 
 // ------------------------------------------------------------ EXAMS
+// Subject names used by the Assam courses (English Comprehension is shared with SSC)
+const SUBA = { G: "General Knowledge", A: "Assam GK", M: "Mathematics", R: "Reasoning", E: "English Comprehension", L: "Assamese Language" };
 const SUBJ = { R: "General Intelligence and Reasoning", G: "General Awareness", Q: "Quantitative Aptitude", E: "English Comprehension" };
 // Typical SSC Tier 1 style patterns. Please check the latest SSC notification and edit the values if the pattern changes.
 const PRESETS = {
   cgl:  { name: "SSC CGL Tier 1",   dur: 60, mc: 2, neg: 0.5,  pass: 40, q: [[SUBJ.R, 25], [SUBJ.G, 25], [SUBJ.Q, 25], [SUBJ.E, 25]] },
   chsl: { name: "SSC CHSL Tier 1",  dur: 60, mc: 2, neg: 0.5,  pass: 40, q: [[SUBJ.E, 25], [SUBJ.R, 25], [SUBJ.Q, 25], [SUBJ.G, 25]] },
   mts:  { name: "SSC MTS",          dur: 90, mc: 1, neg: 0.25, pass: 40, q: [[SUBJ.Q, 20], [SUBJ.R, 20], [SUBJ.E, 25], [SUBJ.G, 25]] },
-  gd:   { name: "SSC GD Constable", dur: 60, mc: 2, neg: 0.5,  pass: 35, q: [[SUBJ.R, 20], [SUBJ.G, 20], [SUBJ.Q, 20], [SUBJ.E, 20]] }
+  gd:   { name: "SSC GD Constable", dur: 60, mc: 2, neg: 0.5,  pass: 35, q: [[SUBJ.R, 20], [SUBJ.G, 20], [SUBJ.Q, 20], [SUBJ.E, 20]] },
+  // Assam courses. Visible only to users whose state is Assam. These patterns follow what coaching sites report for the
+  // latest notifications. Please check the official notice and edit the numbers in the single-exam form if they differ.
+  adre3:  { name: "ADRE Grade III (HSSLC level)", track: "adre3",  dur: 120, mc: 1.5, neg: 0.25, pass: 40, q: [[SUBA.G, 20], [SUBA.A, 20], [SUBA.M, 20], [SUBA.R, 20], [SUBA.E, 20]] },
+  adre4:  { name: "ADRE Grade IV",                 track: "adre4",  dur: 150, mc: 1,   neg: 0.25, pass: 40, q: [[SUBA.G, 30], [SUBA.A, 30], [SUBA.M, 30], [SUBA.E, 25], [SUBA.L, 20]] },
+  police: { name: "Assam Police SI / Constable",   track: "police", dur: 180, mc: 1,   neg: 0.25, pass: 40, q: [[SUBA.G, 25], [SUBA.A, 25], [SUBA.R, 20], [SUBA.M, 20], [SUBA.L, 10]] }
 };
+const trackOfPreset = (p) => p.track || "ssc";
+const offsetOf = (track) => (TRACKS[track] || TRACKS.ssc).offset;
 const quotaText = (arr) => arr.map(([s, n]) => `${s}: ${n}`).join(", ");
 function parseQuota(str) {
   const order = [], quotas = {};
@@ -284,10 +293,11 @@ const presetOptions = (withCustom) => (withCustom ? '<option value="">Custom</op
   Object.entries(PRESETS).map(([k, p]) => `<option value="${k}">${p.name} (${p.q.reduce((a, x) => a + x[1], 0)} questions, ${p.dur} min)</option>`).join("");
 
 function exams() {
-  const next = (A.metas.length ? Math.max(...A.metas.map((m) => m.dayNumber)) : 0) + 1;
+  const sscDays = A.metas.filter((m) => trackOfMeta(m) === "ssc").map((m) => m.dayNumber);
+  const next = (sscDays.length ? Math.max(...sscDays) : 0) + 1;
   $("content").innerHTML = `
     <div class="card gold"><h3>Build many days from a question bank</h3>
-      <p class="sub">Upload one big CSV. Each day gets its own pool of questions from the bank, and every user receives a different random paper drawn from that day's pool.</p>
+      <p class="sub">Upload one big CSV. Each day gets its own pool of questions from the bank, and every user receives a different random paper drawn from that day's pool. The Assam courses (ADRE, Assam Police) are built the same way and use days 1 to 30 of their own course.</p>
       <div class="grid2">
         <div><label for="bPreset">Exam pattern</label><select id="bPreset">${presetOptions(false)}</select></div>
         <div><label for="bPool">Pool per subject, per day</label><input id="bPool" type="number" min="1" max="150" value="40"></div>
@@ -306,7 +316,8 @@ function exams() {
       <p class="sub">Saving with an existing day number replaces that day's exam. Results already given are kept.</p>
       <label for="ePreset">Exam pattern</label><select id="ePreset">${presetOptions(true)}</select>
       <div class="grid2">
-        <div><label for="eDay">Day number</label><input id="eDay" type="number" min="1" value="${next}"></div>
+        <div><label for="eTrack">Course</label><select id="eTrack">${Object.values(TRACKS).map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select></div>
+        <div><label for="eDay">Day number (within the course)</label><input id="eDay" type="number" min="1" max="99" value="${next}"></div>
         <div><label for="eDur">Duration (minutes)</label><input id="eDur" type="number" min="5" value="60"></div>
         <div><label for="eMc">Marks per correct</label><input id="eMc" type="number" step="0.25" min="0.25" value="2"></div>
         <div><label for="eNeg">Negative marks</label><input id="eNeg" type="number" step="0.25" min="0" value="0.5"></div>
@@ -327,12 +338,13 @@ function exams() {
 
     <div class="card"><h3>Release control</h3>
       <p class="sub">Keep upcoming days hidden. Make only the next few days Live.</p>
+      <select id="lvTrack">${Object.values(TRACKS).map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select>
       <div class="filters"><input id="lvDay" type="number" min="0" placeholder="Make Live up to day..." style="flex:1">
       <button class="btn sm" id="lvGo">Apply</button></div>
       <div class="hint">Days up to this number become Live. All later days become Draft.</div>
     </div>
 
-    <div class="card"><h3>Exams (${A.metas.length})</h3>${A.metas.map((m) => `<div class="row"><div><b>Day ${m.dayNumber}</b> &bull; ${esc(m.title)}
+    <div class="card"><h3>Exams (${A.metas.length})</h3>${A.metas.map((m) => `<div class="row"><div><b>${trackOfMeta(m) === "ssc" ? "" : esc(TRACKS[trackOfMeta(m)].name) + " &bull; "}Day ${dispDay(m.dayNumber)}</b> &bull; ${esc(m.title)}
       <span class="chip ${m.status === "live" ? "ok" : ""}" style="margin-left:6px">${m.status}</span></div>
       <div class="meta">${m.paperSize ? `${m.paperSize} questions per user, from a pool of ${m.questionCount}` : `${m.questionCount} questions`} &bull; ${esc((m.subjects || []).join(", "))}<br>${m.durationMin} min &bull; +${m.marksCorrect} / -${m.negative} &bull; Pass ${m.passPercent}%</div>
       <div class="acts"><button class="btn sm ghost" data-a="tg" data-id="${m.id}">${m.status === "live" ? "Make draft" : "Make live"}</button>
@@ -348,6 +360,7 @@ function exams() {
     "General Awareness,Bihar,The capital of Bihar is,Patna,Ranchi,Lucknow,Kolkata,A,Patna is the capital of Bihar.\n");
   $("ePreset").onchange = (e) => {
     const p = PRESETS[e.target.value]; if (!p) return;
+    $("eTrack").value = trackOfPreset(p);
     $("eDur").value = p.dur; $("eMc").value = p.mc; $("eNeg").value = p.neg; $("ePass").value = p.pass;
     $("eQuota").value = quotaText(p.q);
     if (!$("eTitle").value.trim()) $("eTitle").value = `${p.name} Mock ${$("eDay").value}`;
@@ -389,7 +402,7 @@ async function preview() {
   if (built.questions.length) $("save").onclick = saveExam;
 }
 
-function makeMeta({ day, title, status, dur, mc, neg, pass, questions, quotaStr }) {
+function makeMeta({ day, title, status, dur, mc, neg, pass, questions, quotaStr, track }) {
   const counts = {}, pool = {};
   questions.forEach((q) => { counts[q.state] = (counts[q.state] || 0) + 1; pool[q.subject] = (pool[q.subject] || 0) + 1; });
   const { order, quotas } = parseQuota(quotaStr);
@@ -397,6 +410,7 @@ function makeMeta({ day, title, status, dur, mc, neg, pass, questions, quotaStr 
     dayNumber: day, title, status, durationMin: dur, marksCorrect: mc, negative: neg, passPercent: pass,
     subjects: Object.keys(pool), counts, pool, questionCount: questions.length, updatedAt: serverTimestamp()
   };
+  if (track && track !== "ssc") meta.track = track;
   if (order.length) {
     meta.quotas = quotas;
     meta.subjectOrder = order;
@@ -406,25 +420,26 @@ function makeMeta({ day, title, status, dur, mc, neg, pass, questions, quotaStr 
 }
 
 async function saveExam() {
-  const day = Number($("eDay").value);
+  const track = $("eTrack").value, dayIn = Number($("eDay").value);
+  if (!dayIn || dayIn < 1 || dayIn > 99) return toast("Enter a valid day number (1 to 99).", "err");
+  const day = offsetOf(track) + dayIn;
   const title = $("eTitle").value.trim();
-  if (!day || day < 1) return toast("Enter a valid day number.", "err");
   if (!title) return toast("Enter a title.", "err");
-  const { questions, answers, explanations, errors } = A.preview;
+  const { questions, answers, explanations, explAs, errors } = A.preview;
   if (errors.length && !confirm(`${errors.length} row(s) have errors and will be skipped. Save anyway?`)) return;
   const id = "day" + day;
-  if (A.metas.some((m) => m.id === id) && !confirm(`Day ${day} already exists. Replace its questions?`)) return;
+  if (A.metas.some((m) => m.id === id) && !confirm(`Day ${dayIn} of this course already exists. Replace its questions?`)) return;
   const meta = makeMeta({
     day, title, status: $("eSt").value,
     dur: Number($("eDur").value) || 60, mc: Number($("eMc").value) || 1, neg: Number($("eNeg").value) || 0,
-    pass: Number($("ePass").value) || 40, questions, quotaStr: $("eQuota").value
+    pass: Number($("ePass").value) || 40, questions, quotaStr: $("eQuota").value, track
   });
   const btn = $("save"); btn.disabled = true;
   try {
     const batch = writeBatch(db);
     batch.set(doc(db, "examMeta", id), meta);
     batch.set(doc(db, "examQ", id), { questions });
-    batch.set(doc(db, "examKeys", id), { answers, explanations });
+    batch.set(doc(db, "examKeys", id), { answers, explanations, explanationsAs: explAs || {} });
     await batch.commit();
     A.preview = null;
     toast("Exam saved", "ok"); await loadAll();
@@ -456,6 +471,7 @@ async function createFromBank() {
   const missing = preset.q.map((x) => x[0]).filter((s) => !bySubj[s]);
   if (missing.length) return say(`The bank has no questions for: ${missing.join(", ")}. Subject names must match exactly.`, "err");
 
+  if (to > 99) return toast("Day numbers must be 99 or less.", "err");
   const days = to - from + 1;
   const lines = preset.q.map(([s, quota]) => {
     const have = bySubj[s].length, take = Math.min(poolN, have);
@@ -476,27 +492,29 @@ async function buildDays({ preset, from, to, poolN, built, bySubj, statusOf }) {
   const pools = {}, ptr = {};
   preset.q.forEach(([s]) => { pools[s] = shuffled(bySubj[s]); ptr[s] = 0; });
   const quotaStr = quotaText(preset.q);
+  const track = trackOfPreset(preset), off = offsetOf(track);
   const batch = writeBatch(db);
   for (let d = from; d <= to; d++) {
-    const qs = [], answers = {}, explanations = {};
+    const qs = [], answers = {}, explanations = {}, explAs = {};
     for (const [s] of preset.q) {
       const list = pools[s], n = Math.min(poolN, list.length);
       for (let i = 0; i < n; i++) {
         const src = list[(ptr[s] + i) % list.length];
         const id = "q" + (qs.length + 1);
-        qs.push({ id, subject: src.subject, state: src.state, text: src.text, options: src.options });
+        qs.push({ id, subject: src.subject, state: src.state, text: src.text, options: src.options, ...(src.as ? { as: src.as } : {}) });
         answers[id] = built.answers[src.id];
         if (built.explanations[src.id]) explanations[id] = built.explanations[src.id];
+        if (built.explAs && built.explAs[src.id]) explAs[id] = built.explAs[src.id];
       }
       ptr[s] = (ptr[s] + n) % list.length;
     }
     const meta = makeMeta({
-      day: d, title: `${preset.name} Mock ${d}`, status: statusOf(d), dur: preset.dur, mc: preset.mc, neg: preset.neg,
-      pass: preset.pass, questions: qs, quotaStr
+      day: off + d, title: `${preset.name} Mock ${d}`, status: statusOf(d), dur: preset.dur, mc: preset.mc, neg: preset.neg,
+      pass: preset.pass, questions: qs, quotaStr, track
     });
-    batch.set(doc(db, "examMeta", "day" + d), meta);
-    batch.set(doc(db, "examQ", "day" + d), { questions: qs });
-    batch.set(doc(db, "examKeys", "day" + d), { answers, explanations });
+    batch.set(doc(db, "examMeta", "day" + (off + d)), meta);
+    batch.set(doc(db, "examQ", "day" + (off + d)), { questions: qs });
+    batch.set(doc(db, "examKeys", "day" + (off + d)), { answers, explanations, explanationsAs: explAs });
   }
   await batch.commit();
 }
@@ -521,9 +539,11 @@ async function liveUpTo() {
   if (!A.metas.length) return toast("There are no exams yet.", "err");
   try {
     const batch = writeBatch(db);
-    A.metas.forEach((m) => batch.update(doc(db, "examMeta", m.id), { status: m.dayNumber <= n ? "live" : "draft" }));
+    const tk = $("lvTrack").value, mine = A.metas.filter((m) => trackOfMeta(m) === tk);
+    if (!mine.length) return toast("There are no exams in that course yet.", "err");
+    mine.forEach((m) => batch.update(doc(db, "examMeta", m.id), { status: dispDay(m.dayNumber) <= n ? "live" : "draft" }));
     await batch.commit();
-    toast(`Days up to ${n} are Live`, "ok"); await loadAll();
+    toast(`${TRACKS[tk].name}: days up to ${n} are Live`, "ok"); await loadAll();
   } catch (e) { toast("Could not update.", "err"); }
 }
 
@@ -543,7 +563,7 @@ async function exportExam(m) {
 }
 
 async function delExam(m) {
-  if (!confirm(`Delete Day ${m.dayNumber} (${m.title})? Users' past results stay, but the questions are removed.`)) return;
+  if (!confirm(`Delete Day ${dispDay(m.dayNumber)} (${m.title})? Users' past results stay, but the questions are removed.`)) return;
   try {
     const batch = writeBatch(db);
     ["examMeta", "examQ", "examKeys"].forEach((c) => batch.delete(doc(db, c, m.id)));
@@ -552,7 +572,7 @@ async function delExam(m) {
 }
 
 async function regrade(m) {
-  if (!confirm(`Re-grade every attempt for Day ${m.dayNumber}? This overwrites existing scores and updates the leaderboard.`)) return;
+  if (!confirm(`Re-grade every attempt for Day ${dispDay(m.dayNumber)} (${m.title})? This overwrites existing scores and updates the leaderboard.`)) return;
   say("Re-grading...");
   try {
     const [q, k, at] = await Promise.all([
@@ -653,14 +673,16 @@ async function loadBank() {
 }
 async function bankAsBuilt() {
   const { bySubj } = await loadBank();
-  const questions = [], answers = {}, explanations = {};
+  const questions = [], answers = {}, explanations = {}, explAs = {};
   Object.entries(bySubj).forEach(([subject, list]) => list.forEach((q) => {
     const id = "q" + (questions.length + 1);
-    questions.push({ id, subject, state: q.state, text: q.text, options: q.options });
+    const hasAs = q.as && q.as.t && Array.isArray(q.as.o) && q.as.o.length === 4;
+    questions.push({ id, subject, state: q.state, text: q.text, options: q.options, ...(hasAs ? { as: { t: q.as.t, o: q.as.o } } : {}) });
     answers[id] = q.answer;
     if (q.explanation) explanations[id] = q.explanation;
+    if (hasAs && q.as.e) explAs[id] = q.as.e;
   }));
-  return { questions, answers, explanations, errors: [] };
+  return { questions, answers, explanations, explAs, errors: [] };
 }
 async function commitInBatches(ops) {
   for (let i = 0; i < ops.length; i += 15) {
@@ -725,7 +747,8 @@ async function content() {
       Object.entries(old.bySubj).forEach(([s, l]) => l.forEach((q) => push({ ...q, subject: s }, false)));
       built.questions.forEach((q) => push({
         id: qid(q.text), subject: q.subject, state: q.state, text: q.text, options: q.options,
-        answer: built.answers[q.id], explanation: built.explanations[q.id] || ""
+        answer: built.answers[q.id], explanation: built.explanations[q.id] || "",
+        ...(q.as ? { as: { ...q.as, ...(built.explAs && built.explAs[q.id] ? { e: built.explAs[q.id] } : {}) } } : {})
       }, true));
       const summary = Object.entries(bySubj).map(([s, l]) => `${s}: ${l.length}`).join("\n");
       say("");
@@ -734,7 +757,8 @@ async function content() {
       const ops = [], keep = new Set(["_index"]), index = {};
       Object.entries(bySubj).forEach(([s, l]) => {
         const mixed = shuf(l), n = Math.ceil(mixed.length / CHUNK), sl = slug(s);
-        index[s] = { slug: sl, chunks: n, count: mixed.length };
+        const sts = new Set(mixed.map((q) => q.state));
+        index[s] = { slug: sl, chunks: n, count: mixed.length, only: sts.size === 1 && !sts.has("ALL") ? [...sts][0] : "" };
         for (let c = 0; c < n; c++) {
           const id = `${sl}_${c + 1}`; keep.add(id);
           const questions = mixed.slice(c * CHUNK, (c + 1) * CHUNK);
@@ -750,11 +774,17 @@ async function content() {
         const fresh = await bankAsBuilt();
         const bs = {};
         fresh.questions.forEach((q) => { (bs[q.subject] = bs[q.subject] || []).push(q); });
-        const preset = PRESETS.cgl, miss = preset.q.map((x) => x[0]).filter((x) => !bs[x]);
-        if (miss.length) { say(""); toast(`Bank saved. The exams were not rebuilt because these subjects are missing: ${miss.join(", ")}`, "err"); return content(); }
         const had = Object.fromEntries(A.metas.map((m) => [m.dayNumber, m.status]));
-        await buildDays({ preset, from: 1, to: 30, poolN: 60, built: fresh, bySubj: bs, statusOf: (d) => had[d] || "draft" });
-        try { await buildDemo(Object.fromEntries(Object.entries(bs).map(([k, v]) => [k, v.map((q) => ({ ...q, answer: fresh.answers[q.id], explanation: fresh.explanations[q.id] || "" }))])), 10); } catch (e) { /* demo is optional */ }
+        const built2 = [], skipped = [];
+        for (const key of ["cgl", "adre3", "adre4", "police"]) {
+          const preset = PRESETS[key], miss = preset.q.map((x) => x[0]).filter((x) => !bs[x]);
+          if (miss.length) { skipped.push(`${preset.name} (missing: ${miss.join(", ")})`); continue; }
+          const off = offsetOf(trackOfPreset(preset));
+          await buildDays({ preset, from: 1, to: 30, poolN: 60, built: fresh, bySubj: bs, statusOf: (d) => had[off + d] || "draft" });
+          built2.push(preset.name);
+        }
+        try { await buildDemo(Object.fromEntries(Object.entries(bs).filter(([k]) => Object.values(SUBJ).includes(k)).map(([k, v]) => [k, v.map((q) => ({ ...q, answer: fresh.answers[q.id], explanation: fresh.explanations[q.id] || "" }))])), 10); } catch (e) { /* demo is optional */ }
+        if (skipped.length) toast("Bank saved. Not rebuilt: " + skipped.join("; "), "err");
         await loadAll();
       }
       say(""); toast(`Question bank saved: ${total} questions`, "ok"); content();
