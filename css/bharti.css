@@ -378,3 +378,10 @@ table.t th { color: var(--muted); font-weight: 600; font-size: 12px; text-transf
 .rowbtns { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
 :root[data-theme="light"] .nav { background: rgba(255, 255, 255, .94); }
 :root[data-theme="light"] .avatar { background: #e6ecf8; color: var(--text); }
+.streak .muted { white-space: nowrap; }
+.streak > div:first-child { min-width: 0; }
+
+/* course switcher (Assam users) */
+#trk { flex-wrap: wrap; margin: 0 0 12px; }
+#trk button { flex: 1 1 44%; font-size: 13px; padding: 9px 6px; }
+.qhead .mini { margin-left: auto; }
