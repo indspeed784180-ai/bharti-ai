@@ -406,3 +406,23 @@ table.t th { color: var(--muted); font-weight: 600; font-size: 12px; text-transf
 .qhead .mini { display: inline-flex; width: auto; flex: 0 0 auto; margin: 0 0 0 auto; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--card2); color: var(--text); font: 600 13px/1 inherit; cursor: pointer; }
 .qhead .mini:active { transform: scale(.97); }
 .btn.mini { text-decoration: none; color: var(--accent-text); background: var(--accent); border: 0; font-weight: 700; border-radius: 10px; display: inline-flex; justify-content: center; }
+
+/* Bharti AI 2.0 polish: restrained premium surfaces, clearer mobile controls */
+.topbar { padding: 10px 12px; border: 1px solid rgba(143,160,194,.14); border-radius: 16px; background: rgba(17,27,50,.72); backdrop-filter: blur(12px); }
+.logo { letter-spacing: .7px; }
+.card { transition: border-color .18s ease, transform .18s ease, box-shadow .18s ease; }
+.card:focus-within { border-color: rgba(246,185,59,.38); }
+.page-title { line-height: 1.2; }
+.nav { box-shadow: 0 -8px 28px rgba(0,0,0,.18); }
+.nav button.active { color: var(--accent); }
+.nav button.active::before { content: ""; position: absolute; top: 0; width: 24px; height: 3px; border-radius: 0 0 4px 4px; background: var(--accent); }
+.atabs { overflow-x: auto; scrollbar-width: thin; }
+.atabs button { white-space: nowrap; }
+.acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.acts .btn { margin-top: 0; }
+@media (max-width: 520px) {
+  .app { padding-left: 13px; padding-right: 13px; }
+  .card { border-radius: 15px; padding: 14px; }
+  .acts .btn.sm { flex: 1 1 auto; }
+  .grid2 { gap: 9px; }
+}
