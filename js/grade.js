@@ -51,7 +51,12 @@ export async function ensureScore(uid, sessionId) {
   if (!mS.exists()) return null;
   const meta = mS.data();
   const releaseMs = meta.resultReleaseAt && typeof meta.resultReleaseAt.toMillis === "function" ? meta.resultReleaseAt.toMillis() : 0;
-  if (releaseMs && Date.now() < releaseMs) return null;
+  const submittedMs = attempt.submittedAt && typeof attempt.submittedAt.toMillis === "function" ? attempt.submittedAt.toMillis() : 0;
+  const delayMs = Math.max(1, Number(meta.individualDelayMinutes || 60)) * 60000;
+  const mode = meta.resultMode || "hybrid";
+  const availableAt = mode === "individual" ? submittedMs + delayMs
+    : (releaseMs && submittedMs < releaseMs ? releaseMs : submittedMs + delayMs);
+  if (availableAt && Date.now() < availableAt) return null;
   const [qS, kS] = await Promise.all([
     getDoc(doc(db, "examQ", attempt.examId)),
     getDoc(doc(db, "examKeys", attempt.examId))

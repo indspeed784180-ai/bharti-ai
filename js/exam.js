@@ -279,5 +279,65 @@ async function doSubmit(auto) {
   try { await ensureScore(user.uid, session.id); } catch (e) { /* the result page will retry */ }
   try { localStorage.removeItem(storeKey()); } catch (e) { /* ignore */ }
   window.onbeforeunload = null;
-  location.href = "result.html?s=" + encodeURIComponent(session.id);
+
+  // Show a polished confirmation screen and the exact release time configured by Admin.
+  let releaseMs = 0;
+  try {
+    const [attemptSnap, metaSnap] = await Promise.all([
+      getDoc(doc(db, "attempts", session.id)),
+      getDoc(doc(db, "examMeta", meta.id))
+    ]);
+    const submittedAt = attemptSnap.exists() && attemptSnap.data().submittedAt && attemptSnap.data().submittedAt.toMillis
+      ? attemptSnap.data().submittedAt.toMillis() : Date.now();
+    const currentMeta = metaSnap.exists() ? metaSnap.data() : meta;
+    const configuredRelease = currentMeta.resultReleaseAt && currentMeta.resultReleaseAt.toMillis
+      ? currentMeta.resultReleaseAt.toMillis() : 0;
+    const delayMs = Math.max(1, Number(currentMeta.individualDelayMinutes || 60)) * 60000;
+    const mode = currentMeta.resultMode || "hybrid";
+    if (mode === "individual") releaseMs = submittedAt + delayMs;
+    else if (configuredRelease && submittedAt < configuredRelease) releaseMs = configuredRelease;
+    else releaseMs = submittedAt + delayMs;
+  } catch (e) { /* Keep the confirmation screen usable if schedule lookup fails. */ }
+
+  const releaseLine = releaseMs
+    ? `<div class="ba-release-box"><span class="ba-release-label">YOUR RESULT WILL BE AVAILABLE ON</span>
+         <strong>${new Date(releaseMs).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}</strong>
+         <b>${new Date(releaseMs).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true })}</b>
+       </div><p class="ba-success-note">Your result is safely recorded. Please come back after the scheduled time to view your score.</p>`
+    : `<div class="ba-release-box"><span class="ba-release-label">RESULT STATUS</span><strong>Ready to view</strong><b>Available now</b></div>
+       <p class="ba-success-note">Your submission is saved. You can open your result from the button below.</p>`;
+
+  screen.innerHTML = `
+    <style>
+      .ba-success-wrap{max-width:560px;margin:7vh auto 28px;padding:0 14px;text-align:center}
+      .ba-success-card{position:relative;overflow:hidden;padding:30px 22px 24px;border:1px solid rgba(86,210,160,.28);border-radius:24px;
+        background:radial-gradient(circle at 50% -10%,rgba(57,190,139,.19),transparent 48%),linear-gradient(155deg,#14233b,#0b1428 72%);
+        box-shadow:0 18px 55px rgba(0,0,0,.28)}
+      .ba-success-card:before{content:"";position:absolute;top:0;left:0;right:0;height:4px;background:linear-gradient(90deg,#ff9933,#fff,#138808)}
+      .ba-success-icon{width:82px;height:82px;margin:0 auto 18px;border-radius:50%;display:grid;place-items:center;font-size:39px;color:#fff;
+        background:linear-gradient(145deg,#28b77c,#16865d);box-shadow:0 0 0 9px rgba(40,183,124,.12),0 10px 30px rgba(25,170,111,.22)}
+      .ba-success-kicker{font-size:11px;letter-spacing:2.2px;font-weight:800;color:#69d9a8;margin:0 0 8px}
+      .ba-success-title{font-size:clamp(23px,6vw,30px);line-height:1.2;margin:0;color:#fff;font-weight:850}
+      .ba-success-copy{color:#bdcbe0;line-height:1.65;margin:12px auto 22px;max-width:390px;font-size:14px}
+      .ba-release-box{padding:18px 14px;margin:0 auto 16px;border:1px solid rgba(246,185,59,.3);border-radius:17px;
+        background:linear-gradient(135deg,rgba(246,185,59,.12),rgba(246,185,59,.045))}
+      .ba-release-label{display:block;color:#f6c967;font-size:10px;letter-spacing:1.5px;font-weight:800;margin-bottom:9px}
+      .ba-release-box strong{display:block;color:#fff;font-size:17px;margin-bottom:5px}
+      .ba-release-box b{display:block;color:#ffd77a;font-size:25px;letter-spacing:.4px}
+      .ba-success-note{color:#b9c8dd;font-size:13px;line-height:1.6;margin:0 auto 20px;max-width:390px}
+      .ba-success-actions{display:grid;gap:10px}.ba-success-actions .btn{width:100%;min-height:48px}
+      .ba-success-foot{font-size:11px;color:#8092ad;margin:17px 0 0}
+    </style>
+    <div class="ba-success-wrap"><div class="ba-success-card">
+      <div class="ba-success-icon" aria-hidden="true">✓</div>
+      <p class="ba-success-kicker">BHARTI AI • SUBMISSION CONFIRMED</p>
+      <h1 class="ba-success-title">Exam Submitted<br>Successfully!</h1>
+      <p class="ba-success-copy">${esc(meta.title)}<br>Your answers have been submitted and your attempt has been recorded successfully.</p>
+      ${releaseLine}
+      <div class="ba-success-actions">
+        <a class="btn" href="result.html?s=${encodeURIComponent(session.id)}">${releaseMs ? "View result status" : "View my result"}</a>
+        <a class="btn ghost" href="dashboard.html">Back to Dashboard</a>
+      </div>
+      <p class="ba-success-foot">Thank you for practicing with Bharti AI. Keep learning, keep improving.</p>
+    </div></div>`;
 }

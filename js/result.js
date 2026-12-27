@@ -21,8 +21,13 @@ requireLogin(async (user, profile) => {
     const mS = await getDoc(doc(db, "examMeta", attempt.examId));
     if (!mS.exists()) { location.href = "dashboard.html"; return; }
     const meta = mS.data();
-    const releaseMs = meta.resultReleaseAt && typeof meta.resultReleaseAt.toMillis === "function" ? meta.resultReleaseAt.toMillis() : 0;
-    if (releaseMs && Date.now() < releaseMs) {
+    const globalMs = meta.resultReleaseAt && typeof meta.resultReleaseAt.toMillis === "function" ? meta.resultReleaseAt.toMillis() : 0;
+    const submittedMs = attempt.submittedAt && typeof attempt.submittedAt.toMillis === "function" ? attempt.submittedAt.toMillis() : Date.now();
+    const delayMs = Math.max(1, Number(meta.individualDelayMinutes || 60)) * 60000;
+    const mode = meta.resultMode || "hybrid";
+    const releaseMs = mode === "individual" ? submittedMs + delayMs
+      : (globalMs && submittedMs < globalMs ? globalMs : submittedMs + delayMs);
+    if (Date.now() < releaseMs) {
       const releaseText = new Date(releaseMs).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
       screen.innerHTML = `<div class="topbar"><a class="btn sm ghost" href="dashboard.html">&larr; Home</a><div class="logo"><i class="mark"></i>BHARTI <span>AI</span></div></div><div class="card" style="text-align:center"><h2>Result Pending</h2><p class="sub">Your exam has been submitted successfully. Your result will be available at:</p><h3>${releaseText}</h3><p class="sub">Please return after the result is released.</p><a class="btn" href="dashboard.html">Back to home</a></div>`;
       return;
