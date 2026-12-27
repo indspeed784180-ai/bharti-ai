@@ -11,7 +11,7 @@ import { esc, toast, fmtDate, fmtDateTime, tsMs } from "../js/ui.js";
 
 const $ = (id) => document.getElementById(id);
 const say = (t, k) => { $("msg").textContent = t || ""; $("msg").className = "msg " + (k || ""); };
-const A = { tab: "overview", users: [], payments: [], reports: [], rfilter: "open", metas: [], board: {}, settings: {}, filter: "all", q: "", pfilter: "pending", preview: null };
+const A = { tab: "overview", users: [], payments: [], reports: [], rfilter: "open", metas: [], board: {}, settings: {}, filter: "all", q: "", pfilter: "pending", preview: null, course: "", day: "" };
 
 $("loginForm").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -296,6 +296,7 @@ function exams() {
   const sscDays = A.metas.filter((m) => trackOfMeta(m) === "ssc").map((m) => m.dayNumber);
   const next = (sscDays.length ? Math.max(...sscDays) : 0) + 1;
   $("content").innerHTML = `
+    <div id="examList"></div>
     <div class="card gold"><h3>Build many days from a question bank</h3>
       <p class="sub">Upload one big CSV. Each day gets its own pool of questions from the bank, and every user receives a different random paper drawn from that day's pool. The Assam courses (ADRE, Assam Police) are built the same way and use days 1 to 30 of their own course.</p>
       <div class="grid2">
@@ -342,20 +343,9 @@ function exams() {
       <div class="filters"><input id="lvDay" type="number" min="0" placeholder="Make Live up to day..." style="flex:1">
       <button class="btn sm" id="lvGo">Apply</button></div>
       <div class="hint">Days up to this number become Live. All later days become Draft.</div>
-    </div>
+    </div>`;
 
-    <div class="card"><h3>Exams (${A.metas.length})</h3>${A.metas.map((m) => `<div class="row"><div><b>${trackOfMeta(m) === "ssc" ? "" : esc(TRACKS[trackOfMeta(m)].name) + " &bull; "}Day ${dispDay(m.dayNumber)}</b> &bull; ${esc(m.title)}
-      <span class="chip ${m.status === "live" ? "ok" : ""}" style="margin-left:6px">${m.status}</span></div>
-      <div class="meta">${m.paperSize ? `${m.paperSize} questions per user, from a pool of ${m.questionCount}` : `${m.questionCount} questions`} &bull; ${esc((m.subjects || []).join(", "))}<br>${m.durationMin} min &bull; +${m.marksCorrect} / -${m.negative} &bull; Pass ${m.passPercent}%</div>
-      <div class="grid2" style="margin-top:8px"><div><label>Global result release (local time)</label><input type="datetime-local" id="rel-${m.id}" value="${m.resultReleaseAt && m.resultReleaseAt.toDate ? new Date(m.resultReleaseAt.toDate().getTime()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16) : ""}"></div><div><label>Late submission delay</label><select id="delay-${m.id}"><option value="30" ${(Number(m.individualDelayMinutes)||60)===30?'selected':''}>30 minutes</option><option value="60" ${(Number(m.individualDelayMinutes)||60)===60?'selected':''}>1 hour</option><option value="120" ${(Number(m.individualDelayMinutes)||60)===120?'selected':''}>2 hours</option><option value="360" ${(Number(m.individualDelayMinutes)||60)===360?'selected':''}>6 hours</option><option value="1440" ${(Number(m.individualDelayMinutes)||60)===1440?'selected':''}>24 hours</option></select></div></div>
-      <div class="grid2"><div><label>Result release mode</label><select id="mode-${m.id}"><option value="hybrid" ${(m.resultMode||'hybrid')==='hybrid'?'selected':''}>Global + late individual</option><option value="individual" ${m.resultMode==='individual'?'selected':''}>Individual delay for everyone</option></select></div><div style="display:flex;align-items:end;gap:6px"><button class="btn sm" data-a="save-release" data-id="${m.id}">Save schedule</button><button class="btn sm ghost" data-a="publish-now" data-id="${m.id}">Publish now</button></div></div>
-      <p class="hint">Hybrid: submissions before the global time release together. Submissions at/after it release after the selected delay. All times use India local time.</p>
-      <div class="acts"><button class="btn sm ghost" data-a="tg" data-id="${m.id}">${m.status === "live" ? "Make draft" : "Make live"}</button>
-      <button class="btn sm ghost" data-a="dl" data-id="${m.id}">Download CSV</button>
-      <button class="btn sm" data-a="rg" data-id="${m.id}">Re-grade</button>
-      <button class="btn sm danger" data-a="del" data-id="${m.id}">Delete</button></div></div>`).join("") || '<p class="sub">No exams yet.</p>'}
-      <p class="hint" style="margin-top:10px">Re-grade recalculates every submitted attempt for that day on this device and refreshes the leaderboard.</p></div>`;
-
+  examList();
   $("sample").onclick = () => download("sample-questions.csv",
     "subject,state,question,option A,option B,option C,option D,correct,explanation\n" +
     "General Awareness,ALL,Who is known as the Father of the Indian Constitution?,Mahatma Gandhi,B. R. Ambedkar,Jawaharlal Nehru,Sardar Patel,B,Dr. B. R. Ambedkar chaired the Drafting Committee.\n" +
@@ -372,10 +362,11 @@ function exams() {
   $("bGo").onclick = createFromBank;
   $("lvGo").onclick = liveUpTo;
   $("content").onclick = async (e) => {
+    const c = e.target.closest("button[data-course]");
+    if (c) { A.course = c.dataset.course; A.day = ""; return examList(); }
     const b = e.target.closest("button[data-a]"); if (!b) return;
     const m = A.metas.find((x) => x.id === b.dataset.id);
-    if (b.dataset.a === "save-release") return saveResultRelease(m, $("rel-" + m.id).value);
-    if (b.dataset.a === "publish-now") return saveResultRelease(m, "");
+    if (b.dataset.a === "publish-now") return publishNow(m);
     if (b.dataset.a === "tg") return toggleStatus(m);
     if (b.dataset.a === "dl") return exportExam(m);
     if (b.dataset.a === "rg") return regrade(m);
@@ -580,18 +571,35 @@ async function delExam(m) {
 }
 
 
-async function saveResultRelease(m, value) {
+async function publishNow(m) {
+  if (!confirm(`Show the result of "${m.title}" now to everyone who has submitted?`)) return;
   try {
-    const delay = Number($("delay-" + m.id)?.value || 60);
-    const mode = $("mode-" + m.id)?.value || "hybrid";
-    if (value && Number.isNaN(new Date(value).getTime())) { toast("Choose a valid release date and time.", "err"); return; }
-    if (![30, 60, 120, 360, 1440].includes(delay)) { toast("Choose a valid individual delay.", "err"); return; }
-    const update = { resultMode: mode, individualDelayMinutes: delay, resultAutoPublish: true,
-      resultReleaseAt: value ? Timestamp.fromDate(new Date(value)) : Timestamp.now() };
-    await updateDoc(doc(db, "examMeta", m.id), update);
-    toast(value ? "Result schedule saved." : "Result published now.", "ok");
+    await updateDoc(doc(db, "examMeta", m.id), { resultReleaseAt: Timestamp.now() });
+    toast("Result published now.", "ok");
     await loadAll();
-  } catch (e) { toast("Could not update result schedule. Check Firestore rules.", "err"); }
+  } catch (e) { toast("Could not publish. Check Firestore rules.", "err"); }
+}
+
+// Shows exams only after a course is picked
+function examList() {
+  const mine = A.metas.filter((m) => trackOfMeta(m) === A.course);
+  const shown = mine.filter((m) => !A.day || String(dispDay(m.dayNumber)) === A.day);
+  const count = (id) => A.metas.filter((m) => trackOfMeta(m) === id).length;
+  $("examList").innerHTML = `<div class="card"><h3>Exams</h3>
+    <div style="display:flex;flex-wrap:wrap;gap:6px">${Object.values(TRACKS).map((t) =>
+      `<button class="btn sm ${A.course === t.id ? "" : "ghost"}" data-course="${t.id}">${esc(t.name)} (${count(t.id)})</button>`).join("")}</div>
+    ${!A.course ? '<p class="sub" style="margin-top:10px">Select a course to see its exams.</p>' : `
+    <label for="dayPick">Day</label><select id="dayPick"><option value="">All days</option>${mine.map((m) =>
+      `<option value="${dispDay(m.dayNumber)}" ${String(dispDay(m.dayNumber)) === A.day ? "selected" : ""}>Day ${dispDay(m.dayNumber)}</option>`).join("")}</select>
+    ${shown.map((m) => `<div class="row"><div><b>Day ${dispDay(m.dayNumber)}</b> &bull; ${esc(m.title)}
+      <span class="chip ${m.status === "live" ? "ok" : ""}" style="margin-left:6px">${m.status}</span></div>
+      <div class="meta">${m.paperSize ? `${m.paperSize} questions per user, from a pool of ${m.questionCount}` : `${m.questionCount} questions`} &bull; ${m.durationMin} min &bull; +${m.marksCorrect} / -${m.negative} &bull; Pass ${m.passPercent}%</div>
+      <div class="acts"><button class="btn sm ghost" data-a="tg" data-id="${m.id}">${m.status === "live" ? "Make draft" : "Make live"}</button>
+      <button class="btn sm ghost" data-a="publish-now" data-id="${m.id}">Result now</button>
+      <button class="btn sm ghost" data-a="dl" data-id="${m.id}">Download CSV</button>
+      <button class="btn sm" data-a="rg" data-id="${m.id}">Re-grade</button>
+      <button class="btn sm danger" data-a="del" data-id="${m.id}">Delete</button></div></div>`).join("") || '<p class="sub">No exams in this course.</p>'}`}</div>`;
+  if ($("dayPick")) $("dayPick").onchange = (e) => { A.day = e.target.value; examList(); };
 }
 
 async function regrade(m) {
@@ -646,6 +654,13 @@ function settings() {
     <label for="sCh">WhatsApp channel link</label><input id="sCh" placeholder="https://whatsapp.com/channel/..." value="${esc(s.channelUrl || "")}">
     <label for="sMail">Support email</label><input id="sMail" type="email" value="${esc(s.supportEmail || "")}">
     <label for="sAnn">Announcement (shown on every user's home screen)</label><textarea id="sAnn" maxlength="300">${esc(s.announcement || "")}</textarea>
+    <h3 style="margin-top:18px">Result schedule (all exams)</h3>
+    <label for="sResTime">Daily result time, India time (leave empty for no fixed time)</label>
+    <input id="sResTime" type="time" value="${typeof s.resultMinutes === "number" && s.resultMinutes >= 0 ? String(Math.floor(s.resultMinutes / 60)).padStart(2, "0") + ":" + String(s.resultMinutes % 60).padStart(2, "0") : ""}">
+    <label for="sResDelay">Wait for late submissions</label>
+    <select id="sResDelay">${[[0, "No wait"], [30, "30 minutes"], [60, "1 hour"], [120, "2 hours"], [360, "6 hours"], [1440, "24 hours"]].map(([v, t]) =>
+      `<option value="${v}" ${(s.resultDelayMin ?? 60) === v ? "selected" : ""}>${t}</option>`).join("")}</select>
+    <p class="hint">Exams submitted before the daily time open together at that time. Later ones open after the wait. With no fixed time, every result opens after the wait.</p>
     <button class="btn" id="sSave">Save settings</button></div>`;
   $("sSave").onclick = async () => {
     const data = {
@@ -657,7 +672,9 @@ function settings() {
       supportEmail: $("sMail").value.trim(),
       channelUrl: $("sCh").value.trim(),
       referralDays: Math.min(90, Math.max(0, Math.floor(Number($("sRef").value) || 0))),
-      announcement: $("sAnn").value.trim()
+      announcement: $("sAnn").value.trim(),
+      resultMinutes: $("sResTime").value ? $("sResTime").value.split(":").reduce((h, m) => Number(h) * 60 + Number(m), 0) : -1,
+      resultDelayMin: Number($("sResDelay").value)
     };
     if (data.channelUrl && !/^https:\/\//i.test(data.channelUrl)) return toast("The channel link must start with https://", "err");
     try { await setDoc(doc(db, "settings", "app"), data, { merge: true }); toast("Settings saved", "ok"); await loadAll(); }
