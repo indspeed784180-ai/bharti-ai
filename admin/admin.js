@@ -308,7 +308,7 @@ function exams() {
       <select id="bSt"><option value="draft">Draft (hidden, recommended)</option><option value="live">Live</option></select>
       <label for="bFile">Question bank CSV (leave empty to use the bank you uploaded in the Content tab)</label><input id="bFile" type="file" accept=".csv,text/csv">
       <label for="bText">Or paste CSV text</label><textarea id="bText" placeholder="subject,state,question,option A,option B,option C,option D,correct,explanation"></textarea>
-      <div class="hint">Subject names must match the pattern exactly: ${Object.values(SUBJ).join(" | ")}. Pool 40 with a paper of 25 means every user sees a different 25 of those 40.</div>
+      <div class="hint">Subject names must match the pattern exactly: ${Object.values(SUBJ).join(" | ")}. The generator removes duplicate question rows, rotates the bank across days, and each student's paper selects unique questions from that day's pool. Repetition across different days can still happen when the bank is smaller than the total questions needed.</div>
       <button class="btn" id="bGo">Create exams</button>
     </div>
 
@@ -336,6 +336,19 @@ function exams() {
       <div id="pv"></div>
     </div>
 
+    <div class="card warn"><h3>Bulk course management</h3>
+      <p class="sub">Select one course to activate, draft, or delete all its exam papers together. Question Bank and students’ past results are not deleted.</p>
+      <label for="bulkTrack">Course</label>
+      <select id="bulkTrack">${Object.values(TRACKS).map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select>
+      <div class="hint" id="bulkCount">Choose a course to see its exam count.</div>
+      <div class="acts" style="margin-top:12px">
+        <button class="btn sm ok" id="bulkLive">Make all Live</button>
+        <button class="btn sm ghost" id="bulkDraft">Make all Draft</button>
+        <button class="btn sm danger" id="bulkDelete">Delete all exams</button>
+      </div>
+      <p class="hint">Delete removes only this course’s examMeta, examQ and examKeys records. Submitted scores, attempts, users, payments and the practice question bank remain untouched.</p>
+    </div>
+
     <div class="card"><h3>Release control</h3>
       <p class="sub">Keep upcoming days hidden. Make only the next few days Live.</p>
       <select id="lvTrack">${Object.values(TRACKS).map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select>
@@ -353,6 +366,16 @@ function exams() {
       <button class="btn sm danger" data-a="del" data-id="${m.id}">Delete</button></div></div>`).join("") || '<p class="sub">No exams yet.</p>'}
       <p class="hint" style="margin-top:10px">Re-grade recalculates every submitted attempt for that day on this device and refreshes the leaderboard.</p></div>`;
 
+  const updateBulkCount = () => {
+    const track = $("bulkTrack").value;
+    const count = A.metas.filter((m) => trackOfMeta(m) === track).length;
+    $("bulkCount").textContent = `${TRACKS[track].name}: ${count} exam paper(s)`;
+    $("bulkLive").disabled = !count; $("bulkDraft").disabled = !count; $("bulkDelete").disabled = !count;
+  };
+  $("bulkTrack").onchange = updateBulkCount; updateBulkCount();
+  $("bulkLive").onclick = () => bulkSetStatus("live");
+  $("bulkDraft").onclick = () => bulkSetStatus("draft");
+  $("bulkDelete").onclick = bulkDeleteCourse;
   $("sample").onclick = () => download("sample-questions.csv",
     "subject,state,question,option A,option B,option C,option D,correct,explanation\n" +
     "General Awareness,ALL,Who is known as the Father of the Indian Constitution?,Mahatma Gandhi,B. R. Ambedkar,Jawaharlal Nehru,Sardar Patel,B,Dr. B. R. Ambedkar chaired the Drafting Committee.\n" +
@@ -376,6 +399,46 @@ function exams() {
     if (b.dataset.a === "rg") return regrade(m);
     if (b.dataset.a === "del") return delExam(m);
   };
+}
+
+
+async function bulkSetStatus(status) {
+  const track = $("bulkTrack").value;
+  const list = A.metas.filter((m) => trackOfMeta(m) === track && m.status !== status);
+  if (!list.length) return toast(`All ${TRACKS[track].name} exams are already ${status}.`, "ok");
+  if (!confirm(`Make all ${list.length} ${TRACKS[track].name} exam(s) ${status.toUpperCase()}?`)) return;
+  try {
+    for (let i = 0; i < list.length; i += 400) {
+      const batch = writeBatch(db);
+      list.slice(i, i + 400).forEach((m) => batch.update(doc(db, "examMeta", m.id), { status }));
+      await batch.commit();
+    }
+    toast(`${list.length} ${TRACKS[track].name} exam(s) updated.`, "ok"); await loadAll();
+  } catch (e) { toast("Could not update all exams. Check Firestore permissions and try again.", "err"); }
+}
+
+async function bulkDeleteCourse() {
+  const track = $("bulkTrack").value;
+  const list = A.metas.filter((m) => trackOfMeta(m) === track);
+  if (!list.length) return toast("No exams found for this course.", "err");
+  const typed = prompt(`You are about to delete ${list.length} ${TRACKS[track].name} exam(s).
+
+Question Bank, users, payments, attempts and past scores will remain.
+
+Type ${TRACKS[track].name} to confirm:`);
+  if (typed !== TRACKS[track].name) return toast("Bulk delete cancelled. Course name did not match.", "err");
+  say(`Deleting ${list.length} ${TRACKS[track].name} exam(s)...`);
+  try {
+    // Three Firestore deletes per exam; keep each batch below the 500-write limit.
+    for (let i = 0; i < list.length; i += 160) {
+      const batch = writeBatch(db);
+      list.slice(i, i + 160).forEach((m) => {
+        ["examMeta", "examQ", "examKeys"].forEach((col) => batch.delete(doc(db, col, m.id)));
+      });
+      await batch.commit();
+    }
+    toast(`${list.length} ${TRACKS[track].name} exam(s) deleted. Past results were preserved.`, "ok"); await loadAll();
+  } catch (e) { say("Some deletes may have completed. Reload the panel and check the course before retrying.", "err"); }
 }
 
 async function preview() {
@@ -466,6 +529,24 @@ async function createFromBank() {
     built = await bankAsBuilt(); say("");
     if (!built.questions.length) return toast("Upload the question bank in the Content tab first, or choose a CSV here.", "err");
   }
+  // Remove duplicate bank rows before building pools. This prevents the same
+  // question text from appearing twice in one student's paper under different IDs.
+  const seenBankQuestions = new Set();
+  const uniqueQuestions = [];
+  for (const q of built.questions) {
+    const key = [q.subject, q.state, q.text].map((v) => String(v || "").normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim()).join("| ");
+    if (seenBankQuestions.has(key)) continue;
+    seenBankQuestions.add(key);
+    uniqueQuestions.push(q);
+  }
+  const duplicateCount = built.questions.length - uniqueQuestions.length;
+  if (duplicateCount) {
+    const keep = new Set(uniqueQuestions.map((q) => q.id));
+    built.questions = uniqueQuestions;
+    for (const mapName of ["answers", "explanations", "explAs"]) {
+      if (built[mapName]) for (const id of Object.keys(built[mapName])) if (!keep.has(id)) delete built[mapName][id];
+    }
+  }
   const bySubj = {};
   built.questions.forEach((q) => { (bySubj[q.subject] = bySubj[q.subject] || []).push(q); });
   const missing = preset.q.map((x) => x[0]).filter((s) => !bySubj[s]);
@@ -475,10 +556,12 @@ async function createFromBank() {
   const days = to - from + 1;
   const lines = preset.q.map(([s, quota]) => {
     const have = bySubj[s].length, take = Math.min(poolN, have);
-    const reuse = Math.max(0, Math.round((take * days) / have * 10) / 10);
-    return `${s}: ${have} in bank, ${take} per day${have < quota ? " (below the quota " + quota + "!)" : ""}${reuse > 1 ? `, each question repeats about ${reuse}x` : ""}`;
+    const poolReuse = Math.round((take * days / have) * 10) / 10;
+    const studentReuse = Math.round((Math.min(quota, take) * days / have) * 10) / 10;
+    return `${s}: ${have} unique in bank, pool ${take}/day; pool reuse ~${poolReuse}x, student exposure ~${studentReuse}x${have < quota ? " (bank is smaller than paper quota " + quota + ")" : ""}`;
   });
-  if (!confirm(`Create ${days} exam(s), Day ${from} to Day ${to}, using ${preset.name}?\n\n${lines.join("\n")}\n\nExisting exams for these days will be replaced.`)) return;
+  const duplicateNote = duplicateCount ? `\n\n${duplicateCount} duplicate bank row(s) will be ignored.` : "";
+  if (!confirm(`Create ${days} exam(s), Day ${from} to Day ${to}, using ${preset.name}?\n\n${lines.join("\n")}${duplicateNote}\n\nEach generated paper will contain unique question rows only. Existing exams for these days will be replaced.`)) return;
 
   say("Creating exams...");
   try {
