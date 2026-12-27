@@ -1,6 +1,6 @@
 import { requireLogin } from "./auth.js";
 import { ensureScore } from "./grade.js";
-import { gradeAttempt, attemptQuestions, optionOrder, PASS_BONUS, localize, explFor, dispDay, isAssam } from "./logic.js";
+import { gradeAttempt, attemptQuestions, optionOrder, PASS_BONUS, localize, explFor, dispDay, isAssam, releaseAtMs } from "./logic.js";
 import { getLang, setLang, langBtnLabel } from "./lang.js";
 import { esc } from "./ui.js";
 import { db, doc, getDoc } from "./fb.js";
@@ -18,27 +18,22 @@ requireLogin(async (user, profile) => {
     const attemptSnap = await getDoc(doc(db, "attempts", sid));
     if (!attemptSnap.exists()) { location.href = "dashboard.html"; return; }
     const attempt = attemptSnap.data();
-    const mS = await getDoc(doc(db, "examMeta", attempt.examId));
-    if (!mS.exists()) { location.href = "dashboard.html"; return; }
-    const meta = mS.data();
-    const globalMs = meta.resultReleaseAt && typeof meta.resultReleaseAt.toMillis === "function" ? meta.resultReleaseAt.toMillis() : 0;
-    const submittedMs = attempt.submittedAt && typeof attempt.submittedAt.toMillis === "function" ? attempt.submittedAt.toMillis() : Date.now();
-    const delayMs = Math.max(1, Number(meta.individualDelayMinutes || 60)) * 60000;
-    const mode = meta.resultMode || "hybrid";
-    const releaseMs = mode === "individual" ? submittedMs + delayMs
-      : (globalMs && submittedMs < globalMs ? globalMs : submittedMs + delayMs);
-    if (Date.now() < releaseMs) {
-      const releaseText = new Date(releaseMs).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
-      screen.innerHTML = `<div class="topbar"><a class="btn sm ghost" href="dashboard.html">&larr; Home</a><div class="logo"><i class="mark"></i>BHARTI <span>AI</span></div></div><div class="card" style="text-align:center"><h2>Result Pending</h2><p class="sub">Your exam has been submitted successfully. Your result will be available at:</p><h3>${releaseText}</h3><p class="sub">Please return after the result is released.</p><a class="btn" href="dashboard.html">Back to home</a></div>`;
+    const metaSnap = await getDoc(doc(db, "examMeta", attempt.examId));
+    const openAt = releaseAtMs(metaSnap.data(), attempt.submittedAt.toMillis());
+    if (Date.now() < openAt) {
+      const when = new Date(openAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+      screen.innerHTML = `<div class="card"><h3>Your answers are submitted</h3><p class="sub">Your result will be available after ${esc(when)}.</p><a class="btn" href="dashboard.html">Back to home</a></div>`;
       return;
     }
     const score = await ensureScore(user.uid, sid);
     if (!score) { screen.innerHTML = '<div class="card"><h3>Your result is being prepared</h3><p class="sub">Please check again in a moment.</p><a class="btn" href="dashboard.html">Back to home</a></div>'; return; }
 
-    const [qS, kS] = await Promise.all([
+    const [mS, qS, kS] = await Promise.all([
+      getDoc(doc(db, "examMeta", attempt.examId)),
       getDoc(doc(db, "examQ", attempt.examId)),
       getDoc(doc(db, "examKeys", attempt.examId))
     ]);
+    const meta = mS.data();
     const qs = attemptQuestions(qS.data().questions, attempt, meta);
     const keys = kS.data().answers;
     const expl = kS.data().explanations || {};
