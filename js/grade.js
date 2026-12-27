@@ -47,15 +47,19 @@ export async function ensureScore(uid, sessionId) {
   if (!aSnap.exists()) return null;
   const attempt = aSnap.data();
 
-  const [mS, qS, kS] = await Promise.all([
-    getDoc(doc(db, "examMeta", attempt.examId)),
+  const mS = await getDoc(doc(db, "examMeta", attempt.examId));
+  if (!mS.exists()) return null;
+  const meta = mS.data();
+  const releaseMs = meta.resultReleaseAt && typeof meta.resultReleaseAt.toMillis === "function" ? meta.resultReleaseAt.toMillis() : 0;
+  if (releaseMs && Date.now() < releaseMs) return null;
+  const [qS, kS] = await Promise.all([
     getDoc(doc(db, "examQ", attempt.examId)),
     getDoc(doc(db, "examKeys", attempt.examId))
   ]);
-  if (!mS.exists() || !qS.exists() || !kS.exists()) return null;
+  if (!qS.exists() || !kS.exists()) return null;
 
   const g = gradeAttempt({
-    meta: mS.data(),
+    meta,
     questions: qS.data().questions,
     answers: kS.data().answers,
     attempt

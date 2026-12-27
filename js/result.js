@@ -18,15 +18,22 @@ requireLogin(async (user, profile) => {
     const attemptSnap = await getDoc(doc(db, "attempts", sid));
     if (!attemptSnap.exists()) { location.href = "dashboard.html"; return; }
     const attempt = attemptSnap.data();
+    const mS = await getDoc(doc(db, "examMeta", attempt.examId));
+    if (!mS.exists()) { location.href = "dashboard.html"; return; }
+    const meta = mS.data();
+    const releaseMs = meta.resultReleaseAt && typeof meta.resultReleaseAt.toMillis === "function" ? meta.resultReleaseAt.toMillis() : 0;
+    if (releaseMs && Date.now() < releaseMs) {
+      const releaseText = new Date(releaseMs).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+      screen.innerHTML = `<div class="topbar"><a class="btn sm ghost" href="dashboard.html">&larr; Home</a><div class="logo"><i class="mark"></i>BHARTI <span>AI</span></div></div><div class="card" style="text-align:center"><h2>Result Pending</h2><p class="sub">Your exam has been submitted successfully. Your result will be available at:</p><h3>${releaseText}</h3><p class="sub">Please return after the result is released.</p><a class="btn" href="dashboard.html">Back to home</a></div>`;
+      return;
+    }
     const score = await ensureScore(user.uid, sid);
     if (!score) { screen.innerHTML = '<div class="card"><h3>Your result is being prepared</h3><p class="sub">Please check again in a moment.</p><a class="btn" href="dashboard.html">Back to home</a></div>'; return; }
 
-    const [mS, qS, kS] = await Promise.all([
-      getDoc(doc(db, "examMeta", attempt.examId)),
+    const [qS, kS] = await Promise.all([
       getDoc(doc(db, "examQ", attempt.examId)),
       getDoc(doc(db, "examKeys", attempt.examId))
     ]);
-    const meta = mS.data();
     const qs = attemptQuestions(qS.data().questions, attempt, meta);
     const keys = kS.data().answers;
     const expl = kS.data().explanations || {};
