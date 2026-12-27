@@ -85,7 +85,7 @@ function nextAction() {
   if (!S.states.length) return { html: '<p class="sub">No exams have been published for this course yet. Please check back soon.</p>' };
   if (!st) return { html: '<p class="sub">You have cleared every exam published so far. Great work! New exams will appear here.</p>' };
   const m = st.meta;
-  const head = `<h3>Day ${dispDay(m.dayNumber)}: ${esc(m.title)}</h3><p class="sub">${qCount(m)} questions &bull; ${m.durationMin} min &bull; Pass mark ${m.passPercent}%</p>`;
+  const head = `<h3>${esc(m.title)}</h3><p class="sub">Day ${dispDay(m.dayNumber)} &bull; ${qCount(m)} questions &bull; ${m.durationMin} min &bull; Pass mark ${m.passPercent}%</p>`;
   if (!S.premium) return { html: head + '<p class="sub">Subscribe to take this exam.</p><button class="btn" data-go="account">Subscribe now</button>' };
   const go = `exam.html?e=${encodeURIComponent(m.id)}`;
   if (st.status === "inprogress") return { html: head + `<p class="sub">Your exam is in progress.</p><a class="btn" href="${go}">Resume exam</a>` };
@@ -141,8 +141,8 @@ function rewardCard() {
   const note = r.days >= r.need
     ? `You cleared all ${r.need} exams, but your average is ${Math.round(r.avg)}%. The challenge needs ${r.minAvg}% or more.`
     : `Clear all ${r.need} daily exams and keep your average at ${r.minAvg}% or more.`;
-  return `<div class="card">${head}<p class="sub">${note}</p><div class="bar"><i style="width:${pct}%"></i></div>
-    <div class="muted small">${r.days} of ${r.need} exams cleared${r.days ? ` &bull; Average ${Math.round(r.avg)}%` : ""}</div></div>`;
+  return `<div class="card compact"><div class="row2"><b>Free month challenge</b><span class="muted small">${r.days} / ${r.need} cleared</span></div>
+    <div class="bar"><i style="width:${pct}%"></i></div><div class="muted small">${note}</div></div>`;
 }
 
 async function startTrial() {
@@ -180,11 +180,11 @@ function viewHome() {
     const total = isTrial() ? TRIAL_DAYS : planDays();
     const dayNo = Math.min(total, Math.floor((Date.now() - startMs()) / DAY_MS) + 1);
     const pct = Math.min(100, (dayNo / total) * 100);
-    sub = `<div class="card gold"><span class="chip gold">${isTrial() ? "FREE TRIAL" : "PREMIUM"}</span>
-      <h3 style="margin-top:8px">${daysLeft(expMs())} days left</h3>
+    const sk = streakInfo(S.ctx.sessions), stk = sk.current;
+    sub = `<div class="card gold strip"><div class="row2"><span class="chip gold">${isTrial() ? "FREE TRIAL" : "PREMIUM"}</span><span class="muted small">Valid till ${fmtDate(expMs())}</span></div>
+      <div class="kpis"><div><b>${daysLeft(expMs())}</b><span>Days left</span></div><div><b>${stk}</b><span>Streak &bull; best ${sk.best}</span></div><div><b>${S.board.points || 0}</b><span>Points</span></div></div>
       <div class="bar"><i style="width:${pct}%"></i></div>
-      <div class="muted small">Day ${dayNo} of ${total} &bull; Valid till ${fmtDate(expMs())}</div>
-      ${isTrial() ? `<p class="sub" style="margin:10px 0 0">Enjoying it? Subscribe to keep your daily exams and practice going.</p><button class="btn" data-go="account" style="margin-top:8px">Subscribe now</button>` : ""}</div>`;
+      ${isTrial() ? `<div class="row2" style="margin-top:10px"><span class="muted small">Day ${dayNo} of ${total} of your free trial</span><button class="btn mini" data-go="account">Subscribe</button></div>` : ""}</div>`;
   } else if (expMs()) {
     const perDay = price() ? Math.max(1, Math.round(price() / planDays())) : 0;
     sub = `<div class="card warn"><h3>${S.profile.trialUsed && (expMs() - startMs()) < (TRIAL_DAYS + 0.2) * DAY_MS ? "Your free trial ended on " : "Your premium expired on "}${fmtDate(expMs())}</h3>
@@ -212,32 +212,27 @@ function viewHome() {
     bolt: '<svg viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>'
   };
   const lock = S.premium ? "" : '<span class="chip gold lk">LOCKED</span>';
-  const zone = `<div class="muted small" style="margin:2px 0 8px;letter-spacing:.06em">PRACTICE ZONE</div>
+  const zone = `<div class="muted small eyebrow" style="margin:6px 0 8px">PRACTICE</div>
     <div class="tiles">
-      <a class="tile" href="${S.premium ? "practice.html?m=practice" : "#"}" ${S.premium ? "" : 'data-go="account"'}>${lock}<div class="ic">${IC.book}</div><b>Practice</b><span>Any subject, instant answers</span></a>
-      <a class="tile" href="${S.premium ? "practice.html?m=daily" : "#"}" ${S.premium ? "" : 'data-go="account"'}>${lock}<div class="ic">${IC.bolt}</div><b>Daily quiz</b><span>5 questions and current affairs</span></a>
+      <a class="tile" href="${S.premium ? "practice.html?m=practice" : "#"}" ${S.premium ? "" : 'data-go="account"'}>${lock}<div class="ic">${IC.book}</div><b>Practice</b><span>Any subject</span></a>
+      <a class="tile" href="${S.premium ? "practice.html?m=daily" : "#"}" ${S.premium ? "" : 'data-go="account"'}>${lock}<div class="ic">${IC.bolt}</div><b>Daily quiz</b><span>5 questions a day</span></a>
     </div>`;
   const best = S.ctx.scores.reduce((a, b) => Math.max(a, b.percent || 0), 0);
   const recent = [...S.ctx.scores].sort((a, b) => (b.gradedAt || 0) - (a.gradedAt || 0)).slice(0, 3);
+  const exam = `<div class="card main"><div class="muted small eyebrow">${S.premium ? "TODAY'S EXAM" : "EXAMS"}</div>${trackBar()}${nextAction().html}</div>`;
   view.innerHTML = `
-    <div class="page-title">Hello, ${esc(firstName(S.profile.name))} 👋</div>
+    <div class="page-title">Hello, ${esc(firstName(S.profile.name))}</div>
     ${s.announcement ? `<div class="card"><span class="chip info">NOTICE</span><p style="margin:8px 0 0">${esc(s.announcement)}</p></div>` : ""}
-    ${sub}
+    ${S.premium ? exam + sub : sub + exam}
     ${renewCard()}
-    ${rewardCard()}
-    ${streakCard()}
-    <div class="card"><div class="muted small" style="margin-bottom:6px">${S.premium ? "NEXT EXAM" : "EXAMS"}</div>${trackBar()}${nextAction().html}</div>
     ${zone}
-    <div class="grid3">
-      <div class="stat"><b>${S.board.points || 0}</b><span>Points</span></div>
-      <div class="stat"><b>${S.board.daysPassed || 0}</b><span>Days cleared</span></div>
-      <div class="stat"><b>${best ? Math.round(best) + "%" : "-"}</b><span>Best score</span></div>
-    </div>
-    ${s.channelUrl ? `<a class="card" target="_blank" rel="noopener" href="${esc(s.channelUrl)}" style="display:block;text-decoration:none;color:inherit"><span class="chip ok">COMMUNITY</span><h3 style="margin-top:8px">Join our WhatsApp channel</h3><p class="sub" style="margin-bottom:0">Exam alerts, study tips and current affairs. Tap to join.</p></a>` : ""}
+    ${rewardCard()}
+    ${S.premium ? "" : streakCard()}
     ${recent.length ? `<div class="card"><h3>Recent results</h3>${recent.map((r) => `
       <a class="item" style="text-decoration:none;color:inherit" href="result.html?s=${encodeURIComponent(r.id)}">
         <div><div class="t">${trackOfDay(r.dayNumber) === "ssc" ? "" : TRACKS[trackOfDay(r.dayNumber)].name + " &bull; "}Day ${dispDay(r.dayNumber)} &bull; Attempt ${r.attemptNo}</div><div class="s">${r.correct} correct &bull; ${r.wrong} wrong &bull; ${r.skipped} skipped</div></div>
-        <span class="chip ${r.passed ? "ok" : "bad"}">${Math.round(r.percent)}% ${r.passed ? "Passed" : "Failed"}</span></a>`).join("")}</div>` : ""}`;
+        <span class="chip ${r.passed ? "ok" : "bad"}">${Math.round(r.percent)}% ${r.passed ? "Passed" : "Failed"}</span></a>`).join("")}</div>` : ""}
+    ${s.channelUrl ? `<a class="linkrow" target="_blank" rel="noopener" href="${esc(s.channelUrl)}"><span>Join our WhatsApp channel for exam alerts</span><span aria-hidden="true">&rsaquo;</span></a>` : ""}`;
   bindGo(); bindTrack();
   if ($("rwClaim")) $("rwClaim").onclick = claimReward;
   if ($("trialGo")) $("trialGo").onclick = startTrial;

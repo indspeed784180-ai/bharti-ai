@@ -174,7 +174,7 @@ function draw() {
     <button class="opt ${resp[q.id] === orig ? "sel" : ""}" data-o="${orig}"><span class="l">${"ABCD"[k]}</span><span>${esc(q.options[orig])}</span></button>`).join("");
   const c = counts();
   screen.innerHTML = `
-    <div class="exam-top"><div class="ttl">Day ${dispDay(meta.dayNumber)}: ${esc(meta.title)}<small>${esc(firstName(profile.name))}</small></div>
+    <div class="exam-top"><div class="ttl">${esc(meta.title)}<small>${esc(firstName(profile.name))}</small></div>
       <div class="timer" id="timer">--:--</div>
       ${isAssam(profile) ? `<button class="btn sm ghost" id="lang">${langBtnLabel(profile)}</button>` : ""}
       <button class="btn sm" id="sub">Submit</button></div>
