@@ -19,7 +19,8 @@ requireLogin(async (user, profile) => {
     if (!attemptSnap.exists()) { location.href = "dashboard.html"; return; }
     const attempt = attemptSnap.data();
     const metaSnap = await getDoc(doc(db, "examMeta", attempt.examId));
-    const openAt = releaseAtMs(metaSnap.data(), attempt.submittedAt.toMillis());
+    const setS = await getDoc(doc(db, "settings", "app"));
+    const openAt = releaseAtMs(metaSnap.data(), attempt.submittedAt.toMillis(), setS.data());
     if (Date.now() < openAt) {
       const when = new Date(openAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
       screen.innerHTML = `<div class="card"><h3>Your answers are submitted</h3><p class="sub">Your result will be available after ${esc(when)}.</p><a class="btn" href="dashboard.html">Back to home</a></div>`;
@@ -41,7 +42,8 @@ requireLogin(async (user, profile) => {
     const g = gradeAttempt({ meta, questions: qS.data().questions, answers: keys, attempt });
     show({ score, meta, qs, keys, expl, explAs, attempt, g });
   } catch (e) {
-    screen.innerHTML = '<div class="card">Could not load the result. <a href="dashboard.html">Back to home</a></div>';
+    console.error(e);
+    screen.innerHTML = `<div class="card">Could not load the result. <a href="dashboard.html">Back to home</a><p class="muted small">Error: ${esc(e.code || e.message)}</p></div>`;
   }
 });
 

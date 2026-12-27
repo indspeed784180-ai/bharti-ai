@@ -1,7 +1,7 @@
 import { requireLogin } from "./auth.js";
 import { loadContext } from "./data.js";
 import { ensureScore } from "./grade.js";
-import { examStates, trackCtx, canStartNow, buildPaper, optionOrder, localize, dispDay, trackOfMeta, isAssam } from "./logic.js";
+import { examStates, trackCtx, canStartNow, buildPaper, optionOrder, localize, dispDay, trackOfMeta, isAssam, releaseAtMs } from "./logic.js";
 import { getLang, setLang, langBtnLabel } from "./lang.js";
 import { esc, toast, firstName } from "./ui.js";
 import { db, doc, getDoc, setDoc, serverTimestamp } from "./fb.js";
@@ -283,20 +283,13 @@ async function doSubmit(auto) {
   // Show a polished confirmation screen and the exact release time configured by Admin.
   let releaseMs = 0;
   try {
-    const [attemptSnap, metaSnap] = await Promise.all([
+    const [attemptSnap, metaSnap, setS] = await Promise.all([
       getDoc(doc(db, "attempts", session.id)),
-      getDoc(doc(db, "examMeta", meta.id))
+      getDoc(doc(db, "examMeta", meta.id)),
+      getDoc(doc(db, "settings", "app"))
     ]);
-    const submittedAt = attemptSnap.exists() && attemptSnap.data().submittedAt && attemptSnap.data().submittedAt.toMillis
-      ? attemptSnap.data().submittedAt.toMillis() : Date.now();
-    const currentMeta = metaSnap.exists() ? metaSnap.data() : meta;
-    const configuredRelease = currentMeta.resultReleaseAt && currentMeta.resultReleaseAt.toMillis
-      ? currentMeta.resultReleaseAt.toMillis() : 0;
-    const delayMs = Math.max(1, Number(currentMeta.individualDelayMinutes || 60)) * 60000;
-    const mode = currentMeta.resultMode || "hybrid";
-    if (mode === "individual") releaseMs = submittedAt + delayMs;
-    else if (configuredRelease && submittedAt < configuredRelease) releaseMs = configuredRelease;
-    else releaseMs = submittedAt + delayMs;
+    const at = releaseAtMs(metaSnap.data(), attemptSnap.data().submittedAt.toMillis(), setS.data());
+    releaseMs = at > Date.now() ? at : 0;
   } catch (e) { /* Keep the confirmation screen usable if schedule lookup fails. */ }
 
   const releaseLine = releaseMs

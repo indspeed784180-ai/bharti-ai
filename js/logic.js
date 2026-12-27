@@ -160,11 +160,20 @@ export function earnedBadges({ scores, sessions }) {
 }
 
 // When the result and answers open. Must match resultIsReleased() in firestore.rules
-export function releaseAtMs(meta, submittedMs) {
-  const delay = (meta.individualDelayMinutes ?? 60) * 60000;
-  const at = meta.resultReleaseAt && meta.resultReleaseAt.toMillis ? meta.resultReleaseAt.toMillis() : 0;
-  if (meta.resultMode !== "individual" && at > 0 && submittedMs < at) return at;
-  return submittedMs + delay;
+// settings.resultMinutes = daily result time as minutes after midnight IST (null = no fixed time)
+// settings.resultDelayMin = wait for late submissions (and for everyone when there is no fixed time)
+export function releaseAtMs(meta, submittedMs, settings) {
+  const s = settings || {};
+  let at = submittedMs + (s.resultDelayMin ?? 60) * 60000;
+  if (typeof s.resultMinutes === "number" && s.resultMinutes >= 0) {
+    const dayStart = Date.parse(istDate(submittedMs) + "T00:00:00+05:30");
+    const daily = dayStart + s.resultMinutes * 60000;
+    if (submittedMs < daily) at = daily;
+  }
+  // "Result now" button on one exam
+  const now = meta && meta.resultReleaseAt && meta.resultReleaseAt.toMillis ? meta.resultReleaseAt.toMillis() : 0;
+  if (now && submittedMs < now) at = Math.min(at, now);
+  return at;
 }
 
 // ---------- CSV ----------
