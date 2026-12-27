@@ -347,7 +347,9 @@ function exams() {
     <div class="card"><h3>Exams (${A.metas.length})</h3>${A.metas.map((m) => `<div class="row"><div><b>${trackOfMeta(m) === "ssc" ? "" : esc(TRACKS[trackOfMeta(m)].name) + " &bull; "}Day ${dispDay(m.dayNumber)}</b> &bull; ${esc(m.title)}
       <span class="chip ${m.status === "live" ? "ok" : ""}" style="margin-left:6px">${m.status}</span></div>
       <div class="meta">${m.paperSize ? `${m.paperSize} questions per user, from a pool of ${m.questionCount}` : `${m.questionCount} questions`} &bull; ${esc((m.subjects || []).join(", "))}<br>${m.durationMin} min &bull; +${m.marksCorrect} / -${m.negative} &bull; Pass ${m.passPercent}%</div>
-      <div class="grid2" style="margin-top:8px"><div><label>Result release (local time)</label><input type="datetime-local" id="rel-${m.id}" value="${m.resultReleaseAt && m.resultReleaseAt.toDate ? new Date(m.resultReleaseAt.toDate().getTime()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16) : ""}"></div><div style="display:flex;align-items:end;gap:6px"><button class="btn sm" data-a="save-release" data-id="${m.id}">Save time</button><button class="btn sm ghost" data-a="publish-now" data-id="${m.id}">Publish now</button></div></div>
+      <div class="grid2" style="margin-top:8px"><div><label>Global result release (local time)</label><input type="datetime-local" id="rel-${m.id}" value="${m.resultReleaseAt && m.resultReleaseAt.toDate ? new Date(m.resultReleaseAt.toDate().getTime()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16) : ""}"></div><div><label>Late submission delay</label><select id="delay-${m.id}"><option value="30" ${(Number(m.individualDelayMinutes)||60)===30?'selected':''}>30 minutes</option><option value="60" ${(Number(m.individualDelayMinutes)||60)===60?'selected':''}>1 hour</option><option value="120" ${(Number(m.individualDelayMinutes)||60)===120?'selected':''}>2 hours</option><option value="360" ${(Number(m.individualDelayMinutes)||60)===360?'selected':''}>6 hours</option><option value="1440" ${(Number(m.individualDelayMinutes)||60)===1440?'selected':''}>24 hours</option></select></div></div>
+      <div class="grid2"><div><label>Result release mode</label><select id="mode-${m.id}"><option value="hybrid" ${(m.resultMode||'hybrid')==='hybrid'?'selected':''}>Global + late individual</option><option value="individual" ${m.resultMode==='individual'?'selected':''}>Individual delay for everyone</option></select></div><div style="display:flex;align-items:end;gap:6px"><button class="btn sm" data-a="save-release" data-id="${m.id}">Save schedule</button><button class="btn sm ghost" data-a="publish-now" data-id="${m.id}">Publish now</button></div></div>
+      <p class="hint">Hybrid: submissions before the global time release together. Submissions at/after it release after the selected delay. All times use India local time.</p>
       <div class="acts"><button class="btn sm ghost" data-a="tg" data-id="${m.id}">${m.status === "live" ? "Make draft" : "Make live"}</button>
       <button class="btn sm ghost" data-a="dl" data-id="${m.id}">Download CSV</button>
       <button class="btn sm" data-a="rg" data-id="${m.id}">Re-grade</button>
@@ -580,12 +582,16 @@ async function delExam(m) {
 
 async function saveResultRelease(m, value) {
   try {
-    const update = value ? { resultReleaseAt: Timestamp.fromDate(new Date(value)) } : { resultReleaseAt: Timestamp.now() };
+    const delay = Number($("delay-" + m.id)?.value || 60);
+    const mode = $("mode-" + m.id)?.value || "hybrid";
     if (value && Number.isNaN(new Date(value).getTime())) { toast("Choose a valid release date and time.", "err"); return; }
+    if (![30, 60, 120, 360, 1440].includes(delay)) { toast("Choose a valid individual delay.", "err"); return; }
+    const update = { resultMode: mode, individualDelayMinutes: delay, resultAutoPublish: true,
+      resultReleaseAt: value ? Timestamp.fromDate(new Date(value)) : Timestamp.now() };
     await updateDoc(doc(db, "examMeta", m.id), update);
-    toast(value ? "Result release time saved." : "Result published now.", "ok");
+    toast(value ? "Result schedule saved." : "Result published now.", "ok");
     await loadAll();
-  } catch (e) { toast("Could not update result release time.", "err"); }
+  } catch (e) { toast("Could not update result schedule. Check Firestore rules.", "err"); }
 }
 
 async function regrade(m) {
