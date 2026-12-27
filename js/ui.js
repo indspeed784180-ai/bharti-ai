@@ -47,3 +47,32 @@ try {
     navigator.serviceWorker.register(new URL("../sw.js", import.meta.url).href).catch(() => {});
   }
 } catch (e) { /* not supported */ }
+
+// App-style replacement for the browser prompt(). Resolves to the typed text, or null if cancelled.
+export function askText(title, placeholder = "") {
+  return new Promise((done) => {
+    const o = document.createElement("div");
+    o.className = "overlay";
+    o.innerHTML = `<div class="sheet"><h3>${esc(title)}</h3><textarea maxlength="300" placeholder="${esc(placeholder)}"></textarea>
+      <button class="btn" data-ok>Send</button><button class="btn ghost" data-no>Cancel</button></div>`;
+    const end = (v) => { o.remove(); done(v); };
+    o.addEventListener("click", (e) => { if (e.target === o || e.target.closest("[data-no]")) end(null); });
+    o.querySelector("[data-ok]").onclick = () => end(o.querySelector("textarea").value.trim());
+    document.body.appendChild(o);
+  });
+}
+
+// Short confetti burst for a passed exam
+export function celebrate() {
+  if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const box = document.createElement("div");
+  box.className = "confetti";
+  const colors = ["#ff9933", "#ffffff", "#138808", "#f6b93b", "#3ecf8e"];
+  for (let i = 0; i < 70; i++) {
+    const p = document.createElement("i");
+    p.style.cssText = `left:${Math.random() * 100}%;background:${colors[i % colors.length]};animation-delay:${Math.random() * 0.7}s;animation-duration:${2 + Math.random() * 1.5}s`;
+    box.appendChild(p);
+  }
+  document.body.appendChild(box);
+  setTimeout(() => box.remove(), 4500);
+}

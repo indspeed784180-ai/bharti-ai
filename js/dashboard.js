@@ -94,15 +94,33 @@ function nextAction() {
     const msg = st.reason === "failed" ? "You did not reach the pass mark. You can retry this exam tomorrow." :
       st.reason === "missed" ? "The time for your last attempt ended. You can try again tomorrow." :
       "Today's exam is done. The next exam opens tomorrow.";
-    return { html: head + `<p class="sub">${msg}</p><button class="btn" disabled>Opens tomorrow at ${fmtTime(examTime())}</button>` };
+    return { html: head + `<p class="sub">${msg}</p>${countdown(true)}` };
   }
   if (st.status === "locked") return { html: head + '<p class="sub">Pass the previous exam to unlock this one.</p>' };
   const label = st.status === "retry" ? "Retry exam" : "Start exam";
   if (!canStartNow(examTime())) {
-    return { html: head + `<p class="sub">Your exam time is ${fmtTime(examTime())}. You can change it in Account.</p><button class="btn" disabled>Opens at ${fmtTime(examTime())}</button>` };
+    return { html: head + `<p class="sub">Your exam time is ${fmtTime(examTime())}. You can change it in Account.</p>${countdown(false)}` };
   }
   return { html: head + `<a class="btn" href="${go}">${label}</a>` };
 }
+
+// Live countdown to the next exam time (tomorrow = true when today's exam is already used)
+function countdown(tomorrow) {
+  const [h, m] = examTime().split(":").map(Number);
+  const at = new Date(); at.setDate(at.getDate() + (tomorrow ? 1 : 0)); at.setHours(h, m, 0, 0);
+  return `<p class="muted small" style="text-align:center;margin:8px 0 0">Next exam opens in</p><div class="countdown" data-until="${at.getTime()}">${left(at.getTime())}</div>`;
+}
+function left(until) {
+  const s = Math.max(0, Math.floor((until - Date.now()) / 1000));
+  return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((x) => String(x).padStart(2, "0")).join(":");
+}
+setInterval(() => {
+  const el = document.querySelector("[data-until]");
+  if (!el) return;
+  const until = Number(el.dataset.until);
+  el.textContent = left(until);
+  if (Date.now() >= until) { el.removeAttribute("data-until"); refreshAll().then(render); }
+}, 1000);
 
 function qCount(m) {
   if (m.paperSize) return m.paperSize;
@@ -310,7 +328,7 @@ async function loadRank() {
 }
 
 async function viewRank() {
-  view.innerHTML = '<div class="page-title">Ranking</div><div class="card muted">Loading...</div>';
+  view.innerHTML = '<div class="page-title">Ranking</div><div class="card skel" aria-label="Loading"><i></i><i></i><i></i></div>';
   if (!S.top) await loadRank();
   if (S.tab !== "rank") return;
   const WK = weekKey(), week = S.rankPeriod === "week";
@@ -343,7 +361,7 @@ async function viewRank() {
 
 // ---------------------------------------------------------------- REFER
 async function viewRefer() {
-  view.innerHTML = '<div class="page-title">Refer friends</div><div class="card muted">Loading...</div>';
+  view.innerHTML = '<div class="page-title">Refer friends</div><div class="card skel" aria-label="Loading"><i></i><i></i><i></i></div>';
   if (!S.friends) await loadRank();
   if (S.tab !== "refer") return;
   const code = S.profile.referralCode || "";
@@ -378,7 +396,7 @@ async function loadPayments() {
 }
 
 async function viewAccount() {
-  view.innerHTML = '<div class="page-title">Account</div><div class="card muted">Loading...</div>';
+  view.innerHTML = '<div class="page-title">Account</div><div class="card skel" aria-label="Loading"><i></i><i></i><i></i></div>';
   if (!S.payments) await loadPayments();
   if (S.tab !== "account") return;
   const s = S.ctx.settings;

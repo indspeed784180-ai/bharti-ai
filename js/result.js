@@ -2,7 +2,7 @@ import { requireLogin } from "./auth.js";
 import { ensureScore } from "./grade.js";
 import { gradeAttempt, attemptQuestions, optionOrder, PASS_BONUS, localize, explFor, dispDay, isAssam, releaseAtMs } from "./logic.js";
 import { getLang, setLang, langBtnLabel } from "./lang.js";
-import { esc } from "./ui.js";
+import { esc, celebrate } from "./ui.js";
 import { db, doc, getDoc } from "./fb.js";
 import { toggleSaved, isSaved, reportQuestion } from "./saved.js";
 
@@ -127,6 +127,8 @@ function show({ score, meta, qs, keys, expl, explAs, attempt, g }) {
   };
   let curF = "all";
   draw(curF);
+  // Celebrate a pass only the first time this result is opened
+  if (ok) { try { if (!localStorage.getItem("ba_cheer_" + sid)) { localStorage.setItem("ba_cheer_" + sid, "1"); celebrate(); } } catch (e) { /* ignore */ } }
   const rl = document.getElementById("rlang");
   if (rl) rl.onclick = () => { setLang(getLang(PROFILE) === "as" ? "en" : "as"); rl.textContent = langBtnLabel(PROFILE); draw(curF); };
   document.getElementById("shareBtn").onclick = () => shareCard({ score, meta, name: PROFILE.name });
