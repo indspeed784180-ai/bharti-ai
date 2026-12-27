@@ -426,3 +426,15 @@ table.t th { color: var(--muted); font-weight: 600; font-size: 12px; text-transf
   .acts .btn.sm { flex: 1 1 auto; }
   .grid2 { gap: 9px; }
 }
+
+/* loading placeholder */
+.skel { display: grid; gap: 12px; }
+.skel i { display: block; height: 14px; border-radius: 8px; background: linear-gradient(90deg, var(--card2) 25%, var(--line) 50%, var(--card2) 75%); background-size: 300% 100%; animation: skel 1.3s linear infinite; }
+.skel i:first-child { width: 45%; height: 20px; }
+.skel i:last-child { width: 70%; }
+@keyframes skel { from { background-position: 100% 0; } to { background-position: 0 0; } }
+/* pass celebration */
+.confetti { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 99; }
+.confetti i { position: absolute; top: -14px; width: 8px; height: 12px; border-radius: 2px; animation: fall linear forwards; }
+@keyframes fall { to { transform: translateY(105vh) rotate(620deg); } }
+.countdown { text-align: center; font-weight: 800; font-size: 26px; font-variant-numeric: tabular-nums; color: var(--text); margin: 4px 0; }
