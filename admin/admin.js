@@ -347,6 +347,7 @@ function exams() {
     <div class="card"><h3>Exams (${A.metas.length})</h3>${A.metas.map((m) => `<div class="row"><div><b>${trackOfMeta(m) === "ssc" ? "" : esc(TRACKS[trackOfMeta(m)].name) + " &bull; "}Day ${dispDay(m.dayNumber)}</b> &bull; ${esc(m.title)}
       <span class="chip ${m.status === "live" ? "ok" : ""}" style="margin-left:6px">${m.status}</span></div>
       <div class="meta">${m.paperSize ? `${m.paperSize} questions per user, from a pool of ${m.questionCount}` : `${m.questionCount} questions`} &bull; ${esc((m.subjects || []).join(", "))}<br>${m.durationMin} min &bull; +${m.marksCorrect} / -${m.negative} &bull; Pass ${m.passPercent}%</div>
+      <div class="grid2" style="margin-top:8px"><div><label>Result release (local time)</label><input type="datetime-local" id="rel-${m.id}" value="${m.resultReleaseAt && m.resultReleaseAt.toDate ? new Date(m.resultReleaseAt.toDate().getTime()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16) : ""}"></div><div style="display:flex;align-items:end;gap:6px"><button class="btn sm" data-a="save-release" data-id="${m.id}">Save time</button><button class="btn sm ghost" data-a="publish-now" data-id="${m.id}">Publish now</button></div></div>
       <div class="acts"><button class="btn sm ghost" data-a="tg" data-id="${m.id}">${m.status === "live" ? "Make draft" : "Make live"}</button>
       <button class="btn sm ghost" data-a="dl" data-id="${m.id}">Download CSV</button>
       <button class="btn sm" data-a="rg" data-id="${m.id}">Re-grade</button>
@@ -371,6 +372,8 @@ function exams() {
   $("content").onclick = async (e) => {
     const b = e.target.closest("button[data-a]"); if (!b) return;
     const m = A.metas.find((x) => x.id === b.dataset.id);
+    if (b.dataset.a === "save-release") return saveResultRelease(m, $("rel-" + m.id).value);
+    if (b.dataset.a === "publish-now") return saveResultRelease(m, "");
     if (b.dataset.a === "tg") return toggleStatus(m);
     if (b.dataset.a === "dl") return exportExam(m);
     if (b.dataset.a === "rg") return regrade(m);
@@ -466,11 +469,8 @@ async function createFromBank() {
     built = await bankAsBuilt(); say("");
     if (!built.questions.length) return toast("Upload the question bank in the Content tab first, or choose a CSV here.", "err");
   }
-  const track = trackOfPreset(preset);
-  const tagged = built.questions.some((q) => q.course);
-  const selected = tagged ? built.questions.filter((q) => q.course === track.toUpperCase() || (track !== "ssc" && q.course === "ASSAM")) : built.questions;
   const bySubj = {};
-  selected.forEach((q) => { (bySubj[q.subject] = bySubj[q.subject] || []).push(q); });
+  built.questions.forEach((q) => { (bySubj[q.subject] = bySubj[q.subject] || []).push(q); });
   const missing = preset.q.map((x) => x[0]).filter((s) => !bySubj[s]);
   if (missing.length) return say(`The bank has no questions for: ${missing.join(", ")}. Subject names must match exactly.`, "err");
 
@@ -493,14 +493,7 @@ async function createFromBank() {
 // Builds Day from..to from the given questions. statusOf(day) decides draft or live for each day.
 async function buildDays({ preset, from, to, poolN, built, bySubj, statusOf }) {
   const pools = {}, ptr = {};
-  const trackKey = trackOfPreset(preset).toUpperCase();
-  preset.q.forEach(([s]) => {
-    const source = bySubj[s] || [];
-    const courseTagged = source.some((q) => q.course);
-    pools[s] = shuffled(courseTagged ? source.filter((q) => q.course === trackKey || (trackKey !== "SSC" && q.course === "ASSAM")) : source);
-    if (!pools[s].length) throw new Error(`No ${s} questions tagged for ${trackKey}`);
-    ptr[s] = 0;
-  });
+  preset.q.forEach(([s]) => { pools[s] = shuffled(bySubj[s]); ptr[s] = 0; });
   const quotaStr = quotaText(preset.q);
   const track = trackOfPreset(preset), off = offsetOf(track);
   let batch = writeBatch(db), inBatch = 0;
@@ -513,7 +506,7 @@ async function buildDays({ preset, from, to, poolN, built, bySubj, statusOf }) {
       for (let i = 0; i < n; i++) {
         const src = list[(ptr[s] + i) % list.length];
         const id = "q" + (qs.length + 1);
-        qs.push({ id, subject: src.subject, state: src.state, text: src.text, options: src.options, ...(src.course ? { course: src.course } : {}), ...(src.as ? { as: src.as } : {}) });
+        qs.push({ id, subject: src.subject, state: src.state, text: src.text, options: src.options, ...(src.as ? { as: src.as } : {}) });
         answers[id] = built.answers[src.id];
         if (built.explanations[src.id]) explanations[id] = built.explanations[src.id];
         if (built.explAs && built.explAs[src.id]) explAs[id] = built.explAs[src.id];
@@ -582,6 +575,17 @@ async function delExam(m) {
     ["examMeta", "examQ", "examKeys"].forEach((c) => batch.delete(doc(db, c, m.id)));
     await batch.commit(); toast("Deleted", "ok"); await loadAll();
   } catch (e) { toast("Could not delete.", "err"); }
+}
+
+
+async function saveResultRelease(m, value) {
+  try {
+    const update = value ? { resultReleaseAt: Timestamp.fromDate(new Date(value)) } : { resultReleaseAt: Timestamp.now() };
+    if (value && Number.isNaN(new Date(value).getTime())) { toast("Choose a valid release date and time.", "err"); return; }
+    await updateDoc(doc(db, "examMeta", m.id), update);
+    toast(value ? "Result release time saved." : "Result published now.", "ok");
+    await loadAll();
+  } catch (e) { toast("Could not update result release time.", "err"); }
 }
 
 async function regrade(m) {
@@ -657,7 +661,7 @@ function settings() {
 
 
 // ------------------------------------------------------------ CONTENT (one question bank for practice, daily quiz, demo, exams)
-const BUILD_DAYS = 30; // daily exams built per course by the bank upload
+const BUILD_DAYS = 60; // daily exams built per course by the bank upload
 const CHUNK = 250; // questions per Firestore document (keeps each document far below the 1 MB limit)
 const slug = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 const istToday = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
@@ -719,11 +723,11 @@ async function content() {
   const subs = idx && idx.subjects ? Object.entries(idx.subjects) : [];
   $("content").innerHTML = `
     <div class="card"><h3>1. Question bank (one CSV for everything)</h3>
-      <p class="sub">Upload your questions here once. Users get Practice and the Daily quiz from it, and you can build 30 daily exams for each course. Add an optional <b>course</b> column (SSC, ADRE3, ADRE4, POLICE) to keep each course's question pool separate. Legacy CSV files remain supported.</p>
+      <p class="sub">Upload your questions here once. Users get Practice and the Daily quiz from it, and you can also build the 60 daily exams of every course and the demo exam from it. You can upload thousands of questions, and add more any time.</p>
       <div class="warnbox">${subs.length ? `Total <b>${idx.total}</b> questions &bull; ` + subs.map(([s, v]) => `${esc(s)}: <b>${v.count}</b>`).join(" &bull; ") : "No questions uploaded yet."}</div>
       <label for="pbMode">What to do with the existing bank</label>
       <select id="pbMode"><option value="add">Add these questions to the existing bank (duplicates are skipped)</option><option value="replace">Replace the whole bank with this file</option></select>
-      <label class="chk"><input type="checkbox" id="pbAll" checked> After uploading, also refresh the free demo exam and rebuild exams Day 1 to Day 30 of every course (SSC CGL, ADRE Grade III, ADRE Grade IV, Assam Police). Live or draft status of each day is kept.</label>
+      <label class="chk"><input type="checkbox" id="pbAll" checked> After uploading, also refresh the free demo exam and rebuild exams Day 1 to Day 60 of every course (SSC CGL, ADRE Grade III, ADRE Grade IV, Assam Police). Live or draft status of each day is kept.</label>
       <label for="pbFile">CSV file</label><input id="pbFile" type="file" accept=".csv,.txt,text/csv,text/plain">
       <label for="pbText">Or paste CSV text</label><textarea id="pbText"></textarea>
       <button class="btn" id="pbGo">Upload question bank</button></div>
@@ -768,7 +772,6 @@ async function content() {
       built.questions.forEach((q) => push({
         id: qid(q.text), subject: q.subject, state: q.state, text: q.text, options: q.options,
         answer: built.answers[q.id], explanation: built.explanations[q.id] || "",
-        ...(q.course ? { course: q.course } : {}),
         ...(q.as ? { as: { ...q.as, ...(built.explAs && built.explAs[q.id] ? { e: built.explAs[q.id] } : {}) } } : {})
       }, true));
       const summary = Object.entries(bySubj).map(([s, l]) => `${s}: ${l.length}`).join("\n");
