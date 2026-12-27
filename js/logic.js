@@ -189,14 +189,22 @@ export function csvEscape(v) {
   return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
 }
 
-// Columns: subject, state, question, option A, B, C, D, correct (A-D), explanation,
-// then optional: Assamese question, Assamese A, B, C, D, Assamese explanation
+// CSV columns: subject, state, question, option A-D, correct, explanation,
+// optional course, then optional Assamese question/options/explanation.
+// Legacy 9-column and 15-column CSVs remain supported.
 export function buildQuestions(rows) {
   const errors = [], questions = [], answers = {}, explanations = {}, explAs = {};
-  let start = 0;
-  if (rows[0] && /question/i.test(rows[0].join(","))) start = 1;
+  const header = (rows[0] || []).map((x) => String(x || "").trim().toLowerCase());
+  const hasHeader = header.some((x) => x === "question");
+  const courseCol = hasHeader ? header.indexOf("course") : -1;
+  const asCol = hasHeader ? header.findIndex((x) => x === "assamese question" || x === "assamese_question") : -1;
+  const start = hasHeader ? 1 : 0;
   for (let r = start; r < rows.length; r++) {
-    const [subject, state, text, a, b, c, d, correct, expl, asT, asA, asB, asC, asD, asE] = rows[r].map((x) => (x ?? "").trim());
+    const cells = rows[r].map((x) => (x ?? "").trim());
+    const [subject, state, text, a, b, c, d, correct, expl] = cells;
+    const course = courseCol >= 0 ? (cells[courseCol] || "").toUpperCase() : "";
+    const ai = asCol >= 0 ? asCol : (courseCol >= 0 ? courseCol + 1 : 9);
+    const [asT, asA, asB, asC, asD, asE] = cells.slice(ai, ai + 6);
     const line = r + 1;
     if (!subject || !text || !a || !b || !c || !d) {
       errors.push(`Row ${line}: subject, question and all 4 options are required.`);
@@ -207,22 +215,12 @@ export function buildQuestions(rows) {
       ci = "ABCD".indexOf(correct.toUpperCase());
       if (ci < 0 && /^[1-4]$/.test(correct)) ci = Number(correct) - 1;
     }
-    if (ci < 0) {
-      errors.push(`Row ${line}: correct answer must be A, B, C or D.`);
-      continue;
-    }
+    if (ci < 0) { errors.push(`Row ${line}: correct answer must be A, B, C or D.`); continue; }
     const id = "q" + (questions.length + 1);
-    const q = {
-      id,
-      subject,
-      state: !state || state.toUpperCase() === "ALL" ? "ALL" : state,
-      text,
-      options: [a, b, c, d]
-    };
-    // Optional Assamese version (columns 10 to 15). It is used only when the question and all 4 options are filled in.
+    const q = { id, subject, state: !state || state.toUpperCase() === "ALL" ? "ALL" : state, text, options: [a, b, c, d] };
+    if (course) q.course = course;
     if (asT && asA && asB && asC && asD) q.as = { t: asT, o: [asA, asB, asC, asD] };
-    questions.push(q);
-    answers[id] = ci;
+    questions.push(q); answers[id] = ci;
     if (expl) explanations[id] = expl;
     if (asE && q.as) explAs[id] = asE;
   }
