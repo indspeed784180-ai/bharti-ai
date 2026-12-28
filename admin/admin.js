@@ -438,7 +438,7 @@ async function saveExam() {
   const day = offsetOf(track) + dayIn;
   const title = $("eTitle").value.trim();
   if (!title) return toast("Enter a title.", "err");
-  const { questions, answers, explanations, explAs, errors } = A.preview;
+  const { questions, answers, explanations, explAs, explHi, errors } = A.preview;
   if (errors.length && !confirm(`${errors.length} row(s) have errors and will be skipped. Save anyway?`)) return;
   const id = "day" + day;
   if (A.metas.some((m) => m.id === id) && !confirm(`Day ${dayIn} of this course already exists. Replace its questions?`)) return;
@@ -452,7 +452,7 @@ async function saveExam() {
     const batch = writeBatch(db);
     batch.set(doc(db, "examMeta", id), meta);
     batch.set(doc(db, "examQ", id), { questions });
-    batch.set(doc(db, "examKeys", id), { answers, explanations, explanationsAs: explAs || {} });
+    batch.set(doc(db, "examKeys", id), { answers, explanations, explanationsAs: explAs || {}, explanationsHi: explHi || {} });
     await batch.commit();
     A.preview = null;
     toast("Exam saved", "ok"); await loadAll();
@@ -508,7 +508,7 @@ async function buildDays({ preset, from, to, poolN, built, bySubj, statusOf }) {
   const track = trackOfPreset(preset), off = offsetOf(track);
   let batch = writeBatch(db), inBatch = 0;
   for (let d = from; d <= to; d++) {
-    const qs = [], answers = {}, explanations = {}, explAs = {};
+    const qs = [], answers = {}, explanations = {}, explAs = {}, explHi = {};
     for (const [s, quota] of preset.q) {
       // each day gets its own slice of the bank (about 1.3x the quota, so users still differ a little),
       // and the next day continues where this one stopped, so no question repeats until the bank is used up
@@ -516,10 +516,11 @@ async function buildDays({ preset, from, to, poolN, built, bySubj, statusOf }) {
       for (let i = 0; i < n; i++) {
         const src = list[(ptr[s] + i) % list.length];
         const id = "q" + (qs.length + 1);
-        qs.push({ id, subject: src.subject, state: src.state, text: src.text, options: src.options, ...(src.as ? { as: src.as } : {}) });
+        qs.push({ id, subject: src.subject, state: src.state, text: src.text, options: src.options, ...(src.as ? { as: src.as } : {}), ...(src.hi ? { hi: src.hi } : {}), ...(src.img ? { img: src.img } : {}) });
         answers[id] = built.answers[src.id];
         if (built.explanations[src.id]) explanations[id] = built.explanations[src.id];
         if (built.explAs && built.explAs[src.id]) explAs[id] = built.explAs[src.id];
+        if (built.explHi && built.explHi[src.id]) explHi[id] = built.explHi[src.id];
       }
       ptr[s] = (ptr[s] + n) % list.length;
     }
@@ -529,7 +530,7 @@ async function buildDays({ preset, from, to, poolN, built, bySubj, statusOf }) {
     });
     batch.set(doc(db, "examMeta", "day" + (off + d)), meta);
     batch.set(doc(db, "examQ", "day" + (off + d)), { questions: qs });
-    batch.set(doc(db, "examKeys", "day" + (off + d)), { answers, explanations, explanationsAs: explAs });
+    batch.set(doc(db, "examKeys", "day" + (off + d)), { answers, explanations, explanationsAs: explAs, explanationsHi: explHi });
     if (++inBatch >= 8) { await batch.commit(); batch = writeBatch(db); inBatch = 0; }
   }
   if (inBatch) await batch.commit();
@@ -571,9 +572,13 @@ async function toggleStatus(m) {
 async function exportExam(m) {
   try {
     const [q, k] = await Promise.all([getDoc(doc(db, "examQ", m.id)), getDoc(doc(db, "examKeys", m.id))]);
-    const ans = k.data().answers, ex = k.data().explanations || {};
-    const rows = [["subject", "state", "question", "option A", "option B", "option C", "option D", "correct", "explanation"]];
-    q.data().questions.forEach((x) => rows.push([x.subject, x.state, x.text, ...x.options, "ABCD"[ans[x.id]], ex[x.id] || ""]));
+    const ans = k.data().answers, ex = k.data().explanations || {}, exAs = k.data().explanationsAs || {}, exHi = k.data().explanationsHi || {};
+    const rows = [["subject", "state", "question", "option A", "option B", "option C", "option D", "correct", "explanation",
+      "Assamese question", "Assamese A", "Assamese B", "Assamese C", "Assamese D", "Assamese explanation", "course",
+      "image", "Hindi question", "Hindi A", "Hindi B", "Hindi C", "Hindi D", "Hindi explanation"]];
+    const tr = (t, e) => (t ? [t.t, ...t.o, e || t.e || ""] : ["", "", "", "", "", ""]);
+    q.data().questions.forEach((x) => rows.push([x.subject, x.state, x.text, ...x.options, "ABCD"[ans[x.id]], ex[x.id] || "",
+      ...tr(x.as, exAs[x.id]), "", x.img || "", ...tr(x.hi, exHi[x.id])]));
     download(`day${m.dayNumber}-questions.csv`, rows.map((r) => r.map(csvEscape).join(",")).join("\n"));
   } catch (e) { toast("Could not download.", "err"); }
 }
@@ -702,7 +707,7 @@ function settings() {
 
 // ------------------------------------------------------------ CONTENT (one question bank for practice, daily quiz, demo, exams)
 const BUILD_DAYS = 60; // daily exams built per course by the bank upload
-const CHUNK = 250; // questions per Firestore document (keeps each document far below the 1 MB limit)
+const CHUNK = 200; // questions per Firestore document (keeps each document far below the 1 MB limit)
 const slug = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 const istToday = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
 const shuf = (a) => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
@@ -731,16 +736,18 @@ async function loadBank() {
 }
 async function bankAsBuilt() {
   const { bySubj } = await loadBank();
-  const questions = [], answers = {}, explanations = {}, explAs = {};
+  const questions = [], answers = {}, explanations = {}, explAs = {}, explHi = {};
   Object.entries(bySubj).forEach(([subject, list]) => list.forEach((q) => {
     const id = "q" + (questions.length + 1);
     const hasAs = q.as && q.as.t && Array.isArray(q.as.o) && q.as.o.length === 4;
-    questions.push({ id, subject, state: q.state, text: q.text, options: q.options, ...(hasAs ? { as: { t: q.as.t, o: q.as.o } } : {}) });
+    questions.push({ id, subject, state: q.state, text: q.text, options: q.options, ...(hasAs ? { as: { t: q.as.t, o: q.as.o } } : {}),
+      ...(q.hi ? { hi: { t: q.hi.t, o: q.hi.o } } : {}), ...(q.img ? { img: q.img } : {}) });
     answers[id] = q.answer;
     if (q.explanation) explanations[id] = q.explanation;
     if (hasAs && q.as.e) explAs[id] = q.as.e;
+    if (q.hi && q.hi.e) explHi[id] = q.hi.e;
   }));
-  return { questions, answers, explanations, explAs, errors: [] };
+  return { questions, answers, explanations, explAs, explHi, errors: [] };
 }
 async function commitInBatches(ops) {
   for (let i = 0; i < ops.length; i += 15) {
@@ -748,6 +755,90 @@ async function commitInBatches(ops) {
     ops.slice(i, i + 15).forEach((f) => f(batch));
     await batch.commit();
   }
+}
+
+// ------------------------------------------------------------ Hindi and Assamese translation CSVs
+// A translation never changes the answer: rows are matched by ID and options stay in the English order.
+const LNAME = { hi: "Hindi", as: "Assamese" };
+const trCard = (code, name, no) => `<div class="card"><h3>${no}. ${name} CSV (translation)</h3>
+  <p class="sub">Download the sheet, fill the ${name} columns, and upload it here. Keep the ID column and the option order (A, B, C, D). Rows left empty are skipped. The answer comes from the English question.</p>
+  <label class="chk"><input type="checkbox" id="${code}All"> Include questions that already have ${name}</label>
+  <button class="btn ghost" id="${code}Down">Download ${name} sheet</button>
+  <label for="${code}File">Filled ${name} CSV</label><input id="${code}File" type="file" accept=".csv,.txt,text/csv,text/plain">
+  <button class="btn" id="${code}Up">Upload ${name}</button></div>`;
+const hasTr = (q, code) => !!(q[code] && q[code].t);
+const sameQ = (q) => q.text.trim().toLowerCase() + "|" + (q.img || "");
+
+async function downloadSheet(code) {
+  const name = LNAME[code];
+  say("Reading the question bank...");
+  try {
+    const { bySubj } = await loadBank();
+    const all = $(code + "All").checked;
+    const rows = [["ID", "subject", "English question", "English A", "English B", "English C", "English D", "English explanation",
+      `${name} question`, `${name} A`, `${name} B`, `${name} C`, `${name} D`, `${name} explanation`]];
+    Object.entries(bySubj).forEach(([subject, list]) => {
+      if (subject === "English Comprehension" || subject === "Assamese Language") return; // these test the language itself
+      list.forEach((q) => {
+        if (!all && hasTr(q, code)) return;
+        const t = q[code] || {};
+        rows.push([q.id, subject, q.text, ...q.options, q.explanation || "", t.t || "", ...(t.o || ["", "", "", ""]), t.e || ""]);
+      });
+    });
+    say("");
+    if (rows.length === 1) return toast(`Nothing left to translate into ${name}.`, "ok");
+    download(`bharti-ai-${name.toLowerCase()}-sheet.csv`, "\ufeff" + rows.map((r) => r.map(csvEscape).join(",")).join("\n"));
+  } catch (e) { say(""); toast("Could not make the sheet.", "err"); }
+}
+
+async function uploadTranslation(code) {
+  const name = LNAME[code], f = $(code + "File").files[0];
+  if (!f) return toast(`Choose the filled ${name} CSV.`, "err");
+  const rows = parseCSV(await f.text());
+  if (!rows.length || String(rows[0][0]).trim() !== "ID" || String(rows[0][8]).trim() !== `${name} question`)
+    return toast(`This is not the ${name} sheet. Use "Download ${name} sheet" and fill that file.`, "err");
+  const map = new Map(); let partial = 0;
+  rows.slice(1).forEach((r) => {
+    const [t, a, b, c, d, e] = r.slice(8, 14).map((x) => (x || "").trim());
+    if (t && a && b && c && d) map.set(r[0].trim(), { en: (r[2] || "").trim().toLowerCase(), tr: { t, o: [a, b, c, d], ...(e ? { e } : {}) } });
+    else if (t || a || b || c || d) partial++;
+  });
+  if (!map.size) return toast(`No filled rows found. Fill the question and all 4 options.`, "err");
+  say("Matching questions...");
+  try {
+    const snap = await getDocs(collection(db, "practiceBank"));
+    const ops = [], found = new Map(); let n = 0;
+    snap.docs.forEach((d) => {
+      if (d.id === "_index") return;
+      const x = d.data(); let changed = false;
+      (x.questions || []).forEach((q) => {
+        const m = map.get(q.id);
+        if (!m || m.en !== q.text.trim().toLowerCase()) return; // the English question was changed or ID is wrong
+        q[code] = m.tr; found.set(sameQ(q), m.tr); changed = true; n++;
+      });
+      if (changed) ops.push((b) => b.set(doc(db, "practiceBank", d.id), x));
+    });
+    say("");
+    if (!n) return toast("No question matched. Download a fresh sheet and try again.", "err");
+    if (!confirm(`${name} will be added to ${n} question(s).${map.size > n ? `\n${map.size - n} row(s) did not match.` : ""}${partial ? `\n${partial} half-filled row(s) skipped.` : ""}`)) return;
+    say("Uploading, please wait...");
+    await commitInBatches(ops);
+    // add the translation to exams that already exist, without changing their questions or order
+    const field = code === "hi" ? "explanationsHi" : "explanationsAs";
+    for (const m of A.metas) {
+      const [qs, ks] = await Promise.all([getDoc(doc(db, "examQ", m.id)), getDoc(doc(db, "examKeys", m.id))]);
+      if (!qs.exists() || !ks.exists()) continue;
+      const qd = qs.data(), kd = ks.data(), ex = { ...(kd[field] || {}) };
+      let changed = false;
+      qd.questions.forEach((q) => {
+        const tr = found.get(sameQ(q));
+        if (!tr) return;
+        q[code] = { t: tr.t, o: tr.o }; if (tr.e) ex[q.id] = tr.e; changed = true;
+      });
+      if (changed) await commitInBatches([(b) => b.set(doc(db, "examQ", m.id), qd), (b) => b.set(doc(db, "examKeys", m.id), { ...kd, [field]: ex })]);
+    }
+    say(""); toast(`${name} added to ${n} question(s)`, "ok"); content();
+  } catch (e) { say(""); toast("Upload failed" + (e && e.code ? " (" + e.code + ")" : ""), "err"); }
 }
 
 async function content() {
@@ -762,7 +853,7 @@ async function content() {
   } catch (e) { /* show empty state */ }
   const subs = idx && idx.subjects ? Object.entries(idx.subjects) : [];
   $("content").innerHTML = `
-    <div class="card"><h3>1. Question bank (one CSV for everything)</h3>
+    <div class="card"><h3>1. English CSV (main question bank)</h3>
       <p class="sub">Upload your questions here once. Users get Practice and the Daily quiz from it, and you can also build the 60 daily exams of every course and the demo exam from it. You can upload thousands of questions, and add more any time.</p>
       <div class="warnbox">${subs.length ? `Total <b>${idx.total}</b> questions &bull; ` + subs.map(([s, v]) => `${esc(s)}: <b>${v.count}</b>`).join(" &bull; ") : "No questions uploaded yet."}</div>
       <label for="pbMode">What to do with the existing bank</label>
@@ -771,6 +862,9 @@ async function content() {
       <label for="pbFile">CSV file</label><input id="pbFile" type="file" accept=".csv,.txt,text/csv,text/plain">
       <label for="pbText">Or paste CSV text</label><textarea id="pbText"></textarea>
       <button class="btn" id="pbGo">Upload question bank</button></div>
+
+    ${trCard("hi", "Hindi", "1B")}
+    ${trCard("as", "Assamese", "1C")}
 
     <div class="card"><h3>2. Daily quiz (automatic)</h3>
       <p class="sub">Nothing to create. Every day the app picks 5 fresh questions from the bank (2 General Awareness, 1 Quantitative, 1 Reasoning, 1 English), and everyone sees the same quiz that day. It changes automatically at midnight (India time).</p>
@@ -797,11 +891,11 @@ async function content() {
       const bySubj = {}; let dup = 0, added = 0, merged = 0;
       const seen = new Map();
       const push = (q, isNew) => {
-        const key = q.subject + "|" + q.text.trim().toLowerCase();
+        const key = q.subject + "|" + q.text.trim().toLowerCase() + "|" + (q.img || "");
         if (seen.has(key)) {
           if (isNew) {
             const ex = seen.get(key);
-            if (q.as && !ex.as) { ex.as = q.as; merged++; } else dup++;
+            if ((q.as && !ex.as) || (q.hi && !ex.hi)) { ex.as = ex.as || q.as; ex.hi = ex.hi || q.hi; if (!ex.as) delete ex.as; if (!ex.hi) delete ex.hi; merged++; } else dup++;
           }
           return;
         }
@@ -810,13 +904,15 @@ async function content() {
       };
       Object.entries(old.bySubj).forEach(([s, l]) => l.forEach((q) => push({ ...q, subject: s }, false)));
       built.questions.forEach((q) => push({
-        id: qid(q.text), subject: q.subject, state: q.state, text: q.text, options: q.options,
+        id: qid(q.text + (q.img || "")), subject: q.subject, state: q.state, text: q.text, options: q.options,
         answer: built.answers[q.id], explanation: built.explanations[q.id] || "",
-        ...(q.as ? { as: { ...q.as, ...(built.explAs && built.explAs[q.id] ? { e: built.explAs[q.id] } : {}) } } : {})
+        ...(q.as ? { as: { ...q.as, ...(built.explAs && built.explAs[q.id] ? { e: built.explAs[q.id] } : {}) } } : {}),
+        ...(q.hi ? { hi: { ...q.hi, ...(built.explHi && built.explHi[q.id] ? { e: built.explHi[q.id] } : {}) } } : {}),
+        ...(q.img ? { img: q.img } : {})
       }, true));
       const summary = Object.entries(bySubj).map(([s, l]) => `${s}: ${l.length}`).join("\n");
       say("");
-      if (!confirm(`${added} new question(s) will be added${merged ? ", Assamese added to " + merged + " existing question(s)" : ""}${dup ? ", " + dup + " duplicate(s) skipped" : ""}${built.errors.length ? ", " + built.errors.length + " bad row(s) skipped" : ""}.\n\nBank after upload:\n${summary}${mode === "replace" ? "\n\nThe old bank will be deleted." : ""}`)) return;
+      if (!confirm(`${added} new question(s) will be added${merged ? ", translations added to " + merged + " existing question(s)" : ""}${dup ? ", " + dup + " duplicate(s) skipped" : ""}${built.errors.length ? ", " + built.errors.length + " bad row(s) skipped" : ""}.\n\nBank after upload:\n${summary}${mode === "replace" ? "\n\nThe old bank will be deleted." : ""}`)) return;
       say("Uploading, please wait...");
       const ops = [], keep = new Set(["_index"]), index = {};
       Object.entries(bySubj).forEach(([s, l]) => {
@@ -856,6 +952,11 @@ async function content() {
       say(""); toast("Upload failed" + (e && e.code ? " (" + e.code + ")" : "") + ". If it says permission-denied, publish the latest Firestore rules.", "err");
     }
   };
+
+  ["hi", "as"].forEach((code) => {
+    $(code + "Down").onclick = () => downloadSheet(code);
+    $(code + "Up").onclick = () => uploadTranslation(code);
+  });
 
   $("cfGo").onclick = async () => {
     const by = {}, bad = [];
