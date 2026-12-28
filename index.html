@@ -4,6 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bharti AI - Daily SSC Exam Practice</title>
+  <meta name="description" content="One new SSC-pattern mock exam every day, with ranking and subject-wise report.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Bharti AI - Daily SSC Exam Practice">
+  <meta property="og:description" content="One new SSC-pattern mock exam every day, with ranking and subject-wise report.">
+  <meta property="og:url" content="https://indspeed784180-ai.github.io/bharti-ai/">
+  <meta property="og:image" content="https://indspeed784180-ai.github.io/bharti-ai/icon-192.png">
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <meta name="theme-color" content="#0a1020">
@@ -38,6 +44,7 @@
         <label for="lPass">Password</label>
         <input id="lPass" type="password" autocomplete="current-password" required>
         <button class="btn" type="submit">Log in</button>
+        <p class="small" style="text-align:center;margin:12px 0 0"><a href="mailto:help.bhartiai@gmail.com?subject=Bharti%20AI%20password%20reset&body=My%20registered%20mobile%20number%20is%3A%20">Forgot password?</a></p>
       </form>
 
       <form id="signupForm" class="hidden">
@@ -60,13 +67,25 @@
       <div class="msg" id="msg" role="status"></div>
     </div>
 
+    <button class="btn ghost" id="install" type="button">Install the app</button>
+    <p class="muted small hidden" id="installHelp" style="text-align:center">In Chrome, open the &#8942; menu and tap <b>Install app</b> or <b>Add to Home screen</b>.</p>
     <p class="muted small" style="text-align:center">Practice mock exams. Not affiliated with the Staff Selection Commission.</p>
-    <div class="foot"><a href="privacy.html">Privacy Policy</a>&bull;<a href="terms.html">Terms of Use</a>&bull;<a href="help.html">Help and FAQ</a></div>
+    <div class="foot"><a href="privacy.html">Privacy Policy</a>&bull;<a href="terms.html">Terms of Use</a>&bull;<a href="help.html">Help and FAQ</a>&bull;<a href="contact.html">About and Contact</a></div>
   </div>
 
   <script type="module">
     import { login, signup, friendlyError, STATES, onAuthStateChanged } from "./js/auth.js";
     import { auth } from "./js/firebase-config.js";
+    import "./js/ui.js"; // registers the app and keeps the install prompt
+
+    const inst = document.getElementById("install");
+    if (matchMedia("(display-mode: standalone)").matches) inst.classList.add("hidden");
+    inst.onclick = async () => {
+      if (!window.__bi) { document.getElementById("installHelp").classList.remove("hidden"); return; }
+      window.__bi.prompt();
+      await window.__bi.userChoice;
+      window.__bi = null;
+    };
 
     const $ = (id) => document.getElementById(id);
     const msg = $("msg");
