@@ -178,6 +178,14 @@ async function findUser(id) {
 }
 
 // ------------------------------------------------------------ PAYMENTS
+const utrKey = (u) => String(u || "").replace(/\s+/g, "").toUpperCase();
+// Other payments that carry the same transaction ID (the free month claim uses a fixed tag, so it is skipped)
+const sameUtr = (p, list) => p.utr === REWARD_TAG ? [] : list.filter((x) => x.id !== p.id && utrKey(x.utr) === utrKey(p.utr));
+function dupNote(p) {
+  const d = sameUtr(p, A.payments);
+  if (!d.length) return "";
+  return `<p class="errlist">Same UTR used ${d.length} more time(s): ${d.map((x) => `${esc(x.name)} (${esc(x.status)})`).join(", ")}</p>`;
+}
 function payments() {
   const list = A.payments.filter((p) => A.pfilter === "all" || p.status === A.pfilter);
   $("content").innerHTML = `<div class="card">
@@ -187,6 +195,7 @@ function payments() {
     <div id="plist">${list.map((p) => `<div class="row"><div><b>${esc(p.name)}</b> &bull; ${esc(p.phone)}
       <span class="chip ${p.status === "approved" ? "ok" : p.status === "rejected" ? "bad" : "info"}" style="margin-left:6px">${p.status}</span></div>
       <div class="meta">${p.utr === REWARD_TAG ? "FREE MONTH REWARD CLAIM (no payment)" : `${money(p.amount)} &bull; UTR ${esc(p.utr)}`} &bull; ${fmtDateTime(p.at)}</div>
+      ${dupNote(p)}
       ${p.status === "pending" ? `<div class="acts"><button class="btn sm ok" data-a="ok" data-id="${p.id}">${p.utr === REWARD_TAG ? "Grant free" : "Approve"} (${planDays()} days)</button>
       <button class="btn sm danger" data-a="no" data-id="${p.id}">Reject</button></div>` : ""}</div>`).join("") || '<p class="sub">Nothing here.</p>'}</div></div>`;
   $("pf").value = A.pfilter;
@@ -215,6 +224,14 @@ function payments() {
       if (!confirm(`${line}\n\nGrant ${planDays()} free days?`)) return;
     } else {
       if (u.referredBy && !u.refRewarded && refDays > 0 && p.amount > 0) rewardRef = await findUser(u.referredBy);
+      // also look in the database, in case the older payment is not in the loaded list
+      let dups;
+      try {
+        const sn = await getDocs(query(collection(db, "payments"), where("utr", "==", p.utr)));
+        const found = new Map([...A.payments, ...sn.docs.map((d) => ({ id: d.id, ...d.data() }))].map((x) => [x.id, x]));
+        dups = sameUtr(p, [...found.values()]);
+      } catch (err) { toast("Could not check the UTR.", "err"); return; }
+      if (dups.some((x) => x.status === "approved") && !confirm(`WARNING: UTR ${p.utr} is ALREADY APPROVED for ${dups.find((x) => x.status === "approved").name}.\n\nApprove it again only if you have checked your bank and found two payments.`)) { rewardRef = null; return; }
       if (!confirm(`Approve ${money(p.amount)} from ${p.name} and add ${planDays()} days?${rewardRef ? `\n\nAlso add ${refDays} free days for ${rewardRef.name}, who referred this user.` : ""}`)) { rewardRef = null; return; }
     }
     try {
