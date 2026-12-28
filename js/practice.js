@@ -4,8 +4,8 @@ import { requireLogin, isPremiumActive } from "./auth.js";
 import { db, doc, getDoc } from "./fb.js";
 import { optionOrder, hashStr, seededRandom, localize, isAssam, mistakesOf, subjectStats, fixKey } from "./logic.js";
 import { loadHistory } from "./history.js";
-import { getLang, setLang, langBtnLabel } from "./lang.js";
-import { esc } from "./ui.js";
+import { getLang, nextLang, langList, langBtnLabel } from "./lang.js";
+import { esc, figure } from "./ui.js";
 import { toggleSaved, isSaved, listSaved, reportQuestion } from "./saved.js";
 
 const screen = document.getElementById("screen");
@@ -51,7 +51,7 @@ function runQuiz({ title, qs, feedback, marks, onDone }) {
   const picked = {}; let cur = 0;
 
   function draw() {
-    const q0 = qs[cur], q = localize(q0, getLang(P)), o = ord[q.id], done = picked[q.id] !== undefined;
+    const q0 = qs[cur], q = localize(q0, getLang(P, qs)), o = ord[q.id], done = picked[q.id] !== undefined;
     const opts = o.map((orig, k) => {
       let cls = "";
       if (feedback && done) cls = orig === q.answer ? "right" : orig === picked[q.id] ? "wrong" : "";
@@ -60,10 +60,10 @@ function runQuiz({ title, qs, feedback, marks, onDone }) {
     }).join("");
     const last = cur === qs.length - 1;
     screen.innerHTML = `${top()}
-      <div class="card"><div class="qhead"><span>${esc(title)} &bull; ${cur + 1} of ${qs.length}</span>${isAssam(P) ? `<button class="mini" id="lang">${langBtnLabel(P)}</button>` : ""}</div>
+      <div class="card"><div class="qhead"><span>${esc(title)} &bull; ${cur + 1} of ${qs.length}</span>${langList(P, qs).length > 1 ? `<button class="mini" id="lang">${langBtnLabel(P, qs)}</button>` : ""}</div>
         <div class="bar"><i style="width:${((cur + (done ? 1 : 0)) / qs.length) * 100}%"></i></div>
         <div class="qsub">${esc(q.subject)}</div>
-        <div class="qtext">${esc(q.text)}</div>${opts}
+        <div class="qtext">${esc(q.text)}</div>${figure(q)}${opts}
         ${feedback && done ? `<div class="expl ${picked[q.id] === q.answer ? "ok" : "bad"}"><b>${picked[q.id] === q.answer ? "Correct" : "Incorrect. Right answer: " + esc(q.options[q.answer])}</b>${q.explanation ? "<br>" + esc(q.explanation) : ""}</div>` : ""}
         ${feedback && done ? `<div class="rowbtns"><button class="mini" id="sv">${isSaved(U.uid, q.id) ? "Saved (tap to remove)" : "Save question"}</button><button class="mini" id="rp">Report a mistake</button></div>` : ""}
         <div class="qbar">
@@ -72,7 +72,7 @@ function runQuiz({ title, qs, feedback, marks, onDone }) {
           <button class="p" id="next" ${feedback && !done ? "disabled" : ""}>${last ? "Finish" : "Next"}</button>
         </div></div>`;
     screen.querySelectorAll("[data-o]").forEach((b) => b.onclick = () => { picked[q.id] = Number(b.dataset.o); draw(); });
-    const lg = document.getElementById("lang"); if (lg) lg.onclick = () => { setLang(getLang(P) === "as" ? "en" : "as"); draw(); };
+    const lg = document.getElementById("lang"); if (lg) lg.onclick = () => { nextLang(P, qs); draw(); };
     const sv = document.getElementById("sv"); if (sv) sv.onclick = () => { sv.textContent = toggleSaved(U.uid, q0) ? "Saved (tap to remove)" : "Save question"; };
     const rp = document.getElementById("rp"); if (rp) rp.onclick = () => reportQuestion(U.uid, P, q0, mode);
     const pv = document.getElementById("prev"); if (pv) pv.onclick = () => { cur--; draw(); };
@@ -94,10 +94,10 @@ function runQuiz({ title, qs, feedback, marks, onDone }) {
     const max = marks ? qs.length * marks.c : qs.length;
     const pct = Math.max(0, Math.round((m / max) * 100));
     const review = qs.map((q0, i) => {
-      const q = localize(q0, getLang(P));
+      const q = localize(q0, getLang(P, qs));
       const p = picked[q.id], ok = p === q.answer;
       return `<div class="review"><div class="muted small">Q${i + 1} &bull; ${esc(q.subject)} &bull; <b style="color:var(--${p === undefined ? "muted" : ok ? "ok" : "danger"})">${p === undefined ? "Skipped" : ok ? "Correct" : "Wrong"}</b></div>
-        <div class="qtext" style="font-size:15px">${esc(q.text)}</div>
+        <div class="qtext" style="font-size:15px">${esc(q.text)}</div>${figure(q)}
         ${p !== undefined && !ok ? `<div class="small">Your answer: ${esc(q.options[p])}</div>` : ""}
         <div class="small" style="color:var(--ok)">Answer: ${esc(q.options[q.answer])}</div>
         ${q.explanation ? `<div class="small muted">${esc(q.explanation)}</div>` : ""}
@@ -232,7 +232,7 @@ async function practice() {
   function savedScreen() {
     const l = listSaved(U.uid);
     screen.innerHTML = `${top()}<div class="page-title">Saved questions</div>` + (l.map((q, i) => `<div class="card review"><div class="muted small">${esc(q.subject)}</div>
-      <div class="qtext" style="font-size:15px">${esc(q.text)}</div>
+      <div class="qtext" style="font-size:15px">${esc(q.text)}</div>${figure(q)}
       <div class="small" style="color:var(--ok)">Answer: ${esc(q.options[q.answer])}</div>
       ${q.explanation ? `<div class="small muted">${esc(q.explanation)}</div>` : ""}
       <div class="rowbtns"><button class="mini" data-rm="${i}">Remove</button></div></div>`).join("") || '<div class="card muted">No saved questions.</div>') +

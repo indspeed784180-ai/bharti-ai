@@ -11,7 +11,7 @@ export const isSaved = (uid, id) => listSaved(uid).some((q) => q.id === id);
 export function toggleSaved(uid, q) {
   const l = listSaved(uid), i = l.findIndex((x) => x.id === q.id);
   if (i >= 0) { l.splice(i, 1); put(uid, l); return false; }
-  l.unshift({ id: q.id, subject: q.subject, text: q.text, options: q.options, answer: q.answer, explanation: q.explanation || "" });
+  l.unshift({ id: q.id, subject: q.subject, text: q.text, options: q.options, ...(q.img ? { img: q.img } : {}), answer: q.answer, explanation: q.explanation || "" });
   put(uid, l);
   return true;
 }

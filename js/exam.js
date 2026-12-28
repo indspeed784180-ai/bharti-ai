@@ -2,8 +2,8 @@ import { requireLogin } from "./auth.js";
 import { loadContext } from "./data.js";
 import { ensureScore } from "./grade.js";
 import { examStates, trackCtx, canStartNow, buildPaper, optionOrder, localize, dispDay, trackOfMeta, isAssam, releaseAtMs } from "./logic.js";
-import { getLang, setLang, langBtnLabel } from "./lang.js";
-import { esc, toast, firstName } from "./ui.js";
+import { getLang, nextLang, langList, langBtnLabel } from "./lang.js";
+import { esc, toast, firstName, figure } from "./ui.js";
 import { db, doc, getDoc, setDoc, serverTimestamp } from "./fb.js";
 
 const screen = document.getElementById("screen");
@@ -174,7 +174,7 @@ function draw() {
   if (!questions.length) { screen.innerHTML = '<div class="card">No questions are available for this exam.</div>'; return; }
   const q0 = questions[cur];
   seen[q0.id] = 1;
-  const lang = getLang(profile), q = localize(q0, lang);
+  const lang = getLang(profile, questions), q = localize(q0, lang);
   const ord = orders[q.id];
   const inSubj = questions.filter((x) => x.subject === q.subject);
   const posInSubj = inSubj.indexOf(q0) + 1;
@@ -189,14 +189,14 @@ function draw() {
   screen.innerHTML = `
     <div class="exam-top"><div class="ttl">${esc(meta.title)}<small>${esc(firstName(profile.name))}</small></div>
       <div class="timer" id="timer">--:--</div>
-      ${isAssam(profile) ? `<button class="btn sm ghost" id="lang">${langBtnLabel(profile)}</button>` : ""}
+      ${langList(profile, questions).length > 1 ? `<button class="btn sm ghost" id="lang">${langBtnLabel(profile, questions)}</button>` : ""}
       <button class="btn sm" id="sub">Submit</button></div>
     <div class="subj-tabs">${tabs}</div>
     <div class="card">
       <div class="qhead"><span>Question ${cur + 1} of ${questions.length}</span>
         <span class="marks"><b>+${meta.marksCorrect}</b> / <b class="neg">-${meta.negative}</b></span></div>
       <div class="qsub">${esc(q.subject)} &bull; ${posInSubj} of ${inSubj.length}</div>
-      <div class="qtext">${esc(q.text)}</div>${opts}
+      <div class="qtext">${esc(q.text)}</div>${figure(q)}${opts}
       <div class="qbar">
         <button id="prev" ${cur === 0 ? "disabled" : ""}>Previous</button>
         <button class="m ${marked[q.id] ? "on" : ""}" id="mark">${marked[q.id] ? "Marked" : "Mark"}</button>
@@ -220,7 +220,7 @@ function draw() {
   document.getElementById("pal").onclick = palette;
   document.getElementById("sub").onclick = confirmSubmit;
   const lg = document.getElementById("lang");
-  if (lg) lg.onclick = () => { setLang(getLang(profile) === "as" ? "en" : "as"); draw(); };
+  if (lg) lg.onclick = () => { nextLang(profile, questions); draw(); };
 }
 
 function sheet(html) {

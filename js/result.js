@@ -1,8 +1,8 @@
 import { requireLogin } from "./auth.js";
 import { ensureScore } from "./grade.js";
-import { gradeAttempt, attemptQuestions, optionOrder, PASS_BONUS, localize, explFor, dispDay, isAssam, releaseAtMs } from "./logic.js";
-import { getLang, setLang, langBtnLabel } from "./lang.js";
-import { esc, celebrate } from "./ui.js";
+import { gradeAttempt, attemptQuestions, optionOrder, PASS_BONUS, localize, explFor, dispDay, releaseAtMs } from "./logic.js";
+import { getLang, nextLang, langList, langBtnLabel } from "./lang.js";
+import { esc, celebrate, figure } from "./ui.js";
 import { db, doc, getDoc } from "./fb.js";
 import { toggleSaved, isSaved, reportQuestion } from "./saved.js";
 
@@ -39,15 +39,16 @@ requireLogin(async (user, profile) => {
     const keys = kS.data().answers;
     const expl = kS.data().explanations || {};
     const explAs = kS.data().explanationsAs || {};
+    const explHi = kS.data().explanationsHi || {};
     const g = gradeAttempt({ meta, questions: qS.data().questions, answers: keys, attempt });
-    show({ score, meta, qs, keys, expl, explAs, attempt, g });
+    show({ score, meta, qs, keys, expl, explAs, explHi, attempt, g });
   } catch (e) {
     console.error(e);
     screen.innerHTML = `<div class="card">Could not load the result. <a href="dashboard.html">Back to home</a><p class="muted small">Error: ${esc(e.code || e.message)}</p></div>`;
   }
 });
 
-function show({ score, meta, qs, keys, expl, explAs, attempt, g }) {
+function show({ score, meta, qs, keys, expl, explAs, explHi, attempt, g }) {
   const ok = score.passed;
   const col = ok ? "var(--ok)" : "var(--danger)";
   const pct = Math.round(score.percent);
@@ -98,14 +99,14 @@ function show({ score, meta, qs, keys, expl, explAs, attempt, g }) {
     <div class="card"><h3>Share your result</h3><p class="sub">Make a picture of your score and share it with friends.</p>
       <button class="btn" id="shareBtn">Share my result</button></div>
     <div class="card"><h3>Review your answers</h3>
-      ${isAssam(PROFILE) ? `<button class="mini" id="rlang" style="margin-bottom:8px">${langBtnLabel(PROFILE)}</button>` : ""}
+      ${langList(PROFILE, qs).length > 1 ? `<button class="mini" id="rlang" style="margin-bottom:8px">${langBtnLabel(PROFILE, qs)}</button>` : ""}
       <div class="fchips" id="fc"><button class="active" data-f="all">All</button><button data-f="wrong">Wrong</button>
       <button data-f="skipped">Skipped</button><button data-f="correct">Correct</button></div>
       <div id="rev"></div></div>
     <a class="btn" href="dashboard.html">Back to home</a>`;
 
   const draw = (f) => {
-    const lang = getLang(PROFILE);
+    const lang = getLang(PROFILE, qs);
     document.getElementById("rev").innerHTML = qs.map((q0, i) => {
       const q = localize(q0, lang);
       const r = attempt.responses ? attempt.responses[q.id] : undefined;
@@ -118,12 +119,12 @@ function show({ score, meta, qs, keys, expl, explAs, attempt, g }) {
       }).join("");
       return `<div class="review"><div class="qhead"><span>Q${i + 1} &bull; ${esc(q.subject)}</span>
         <span class="chip ${status === "correct" ? "ok" : status === "wrong" ? "bad" : ""}">${status}</span></div>
-        <div class="qtext" style="font-size:16px">${esc(q.text)}</div>${opts}
-        ${explFor(q.id, expl, explAs, lang) ? `<div class="expl"><b>Explanation:</b> ${esc(explFor(q.id, expl, explAs, lang))}</div>` : ""}
+        <div class="qtext" style="font-size:16px">${esc(q.text)}</div>${figure(q)}${opts}
+        ${explFor(q.id, expl, explAs, lang, explHi) ? `<div class="expl"><b>Explanation:</b> ${esc(explFor(q.id, expl, explAs, lang, explHi))}</div>` : ""}
         <div class="rowbtns"><button class="mini" data-sv="${i}">${isSaved(UID, attempt.examId + ":" + q.id) ? "Saved (tap to remove)" : "Save question"}</button>
         <button class="mini" data-rp="${i}">Report a mistake</button></div></div>`;
     }).join("") || '<p class="sub">Nothing to show here.</p>';
-    const mk = (i) => ({ id: attempt.examId + ":" + qs[i].id, subject: qs[i].subject, text: qs[i].text, options: qs[i].options, answer: keys[qs[i].id], explanation: expl[qs[i].id] || "" });
+    const mk = (i) => ({ id: attempt.examId + ":" + qs[i].id, subject: qs[i].subject, text: qs[i].text, options: qs[i].options, img: qs[i].img, answer: keys[qs[i].id], explanation: expl[qs[i].id] || "" });
     document.querySelectorAll("[data-sv]").forEach((b) => b.onclick = () => { const on = toggleSaved(UID, mk(Number(b.dataset.sv))); b.textContent = on ? "Saved (tap to remove)" : "Save question"; });
     document.querySelectorAll("[data-rp]").forEach((b) => b.onclick = () => reportQuestion(UID, PROFILE, mk(Number(b.dataset.rp)), attempt.examId));
   };
@@ -132,7 +133,7 @@ function show({ score, meta, qs, keys, expl, explAs, attempt, g }) {
   // Celebrate a pass only the first time this result is opened
   if (ok) { try { if (!localStorage.getItem("ba_cheer_" + sid)) { localStorage.setItem("ba_cheer_" + sid, "1"); celebrate(); } } catch (e) { /* ignore */ } }
   const rl = document.getElementById("rlang");
-  if (rl) rl.onclick = () => { setLang(getLang(PROFILE) === "as" ? "en" : "as"); rl.textContent = langBtnLabel(PROFILE); draw(curF); };
+  if (rl) rl.onclick = () => { nextLang(PROFILE, qs); rl.textContent = langBtnLabel(PROFILE, qs); draw(curF); };
   document.getElementById("shareBtn").onclick = () => shareCard({ score, meta, name: PROFILE.name });
   const cb = document.getElementById("certBtn");
   if (cb) cb.onclick = () => certificate({ score, meta, name: PROFILE.name, when: attempt.submittedAt.toMillis() });

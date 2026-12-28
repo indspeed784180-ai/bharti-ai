@@ -87,13 +87,15 @@ export function trackCtx(ctx, track) {
   };
 }
 
-export const LANGS = { en: "English", as: "অসমীয়া" };
+export const LANGS = { en: "English", as: "অসমীয়া", hi: "हिन्दी" };
 // Returns the question in the chosen language. Falls back to English when there is no translation.
 export function localize(q, lang) {
-  if (lang !== "as" || !q || !q.as || !q.as.t || !Array.isArray(q.as.o) || q.as.o.length !== 4) return q;
-  return { ...q, text: q.as.t, options: q.as.o, explanation: q.as.e || q.explanation };
+  const t = lang !== "en" && q ? q[lang] : null;
+  if (!t || !t.t || !Array.isArray(t.o) || t.o.length !== 4) return q;
+  return { ...q, text: t.t, options: t.o, explanation: t.e || q.explanation };
 }
-export const explFor = (id, expl, explAs, lang) => (lang === "as" && explAs && explAs[id]) || (expl && expl[id]) || "";
+export const explFor = (id, expl, explAs, lang, explHi) =>
+  (lang === "as" && explAs && explAs[id]) || (lang === "hi" && explHi && explHi[id]) || (expl && expl[id]) || "";
 
 // ---------- Free-month reward ----------
 export const REWARD_TAG = "FREE-REWARD";
@@ -231,13 +233,14 @@ export function csvEscape(v) {
 }
 
 // Columns: subject, state, question, option A, B, C, D, correct (A-D), explanation,
-// then optional: Assamese question, Assamese A, B, C, D, Assamese explanation
+// then optional: Assamese question, Assamese A, B, C, D, Assamese explanation,
+// course (ignored), image (SVG code or https link), Hindi question, Hindi A, B, C, D, Hindi explanation
 export function buildQuestions(rows) {
-  const errors = [], questions = [], answers = {}, explanations = {}, explAs = {};
+  const errors = [], questions = [], answers = {}, explanations = {}, explAs = {}, explHi = {};
   let start = 0;
   if (rows[0] && /question/i.test(rows[0].join(","))) start = 1;
   for (let r = start; r < rows.length; r++) {
-    const [subject, state, text, a, b, c, d, correct, expl, asT, asA, asB, asC, asD, asE] = rows[r].map((x) => (x ?? "").trim());
+    const [subject, state, text, a, b, c, d, correct, expl, asT, asA, asB, asC, asD, asE, , img, hiT, hiA, hiB, hiC, hiD, hiE] = rows[r].map((x) => (x ?? "").trim());
     const line = r + 1;
     if (!subject || !text || !a || !b || !c || !d) {
       errors.push(`Row ${line}: subject, question and all 4 options are required.`);
@@ -262,12 +265,15 @@ export function buildQuestions(rows) {
     };
     // Optional Assamese version (columns 10 to 15). It is used only when the question and all 4 options are filled in.
     if (asT && asA && asB && asC && asD) q.as = { t: asT, o: [asA, asB, asC, asD] };
+    if (img && (img.startsWith("<svg") || img.startsWith("https://"))) q.img = img;
+    if (hiT && hiA && hiB && hiC && hiD) q.hi = { t: hiT, o: [hiA, hiB, hiC, hiD] };
     questions.push(q);
     answers[id] = ci;
     if (expl) explanations[id] = expl;
     if (asE && q.as) explAs[id] = asE;
+    if (hiE && q.hi) explHi[id] = hiE;
   }
-  return { questions, answers, explanations, explAs, errors };
+  return { questions, answers, explanations, explAs, explHi, errors };
 }
 
 // ---------- Per-user paper ----------
@@ -300,7 +306,7 @@ const FIXED_OPT = /\b(all of the above|none of the above|none of these|all of th
 // Display order of the 4 options for this user: order[k] = original index shown at position k
 export function optionOrder(q, seed) {
   const base = [0, 1, 2, 3];
-  if (q.options.some((o) => FIXED_OPT.test(o))) return base;
+  if (q.img || q.options.some((o) => FIXED_OPT.test(o))) return base;
   const r = seededRandom(seed + "|o|" + q.id);
   for (let i = 3; i > 0; i--) {
     const j = Math.floor(r() * (i + 1));

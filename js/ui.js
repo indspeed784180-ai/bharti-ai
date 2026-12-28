@@ -76,3 +76,11 @@ export function celebrate() {
   document.body.appendChild(box);
   setTimeout(() => box.remove(), 4500);
 }
+
+// Picture of a figure question. SVG code is shown as an image, so it can never run scripts.
+export function figure(q) {
+  const i = q && q.img;
+  if (!i) return "";
+  const src = i.startsWith("<svg") ? "data:image/svg+xml;charset=utf-8," + encodeURIComponent(i) : i.startsWith("https://") ? i : "";
+  return src ? `<img class="qimg" alt="Question figure" src="${esc(src)}">` : "";
+}

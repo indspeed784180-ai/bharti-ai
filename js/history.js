@@ -8,11 +8,12 @@ async function recordsOf(id, attempt, settings) {
   const meta = (await getDoc(doc(db, "examMeta", attempt.examId))).data();
   if (Date.now() < releaseAtMs(meta, attempt.submittedAt.toMillis(), settings)) return [];
   const [qS, kS] = await Promise.all([getDoc(doc(db, "examQ", attempt.examId)), getDoc(doc(db, "examKeys", attempt.examId))]);
-  const keys = kS.data().answers, expl = kS.data().explanations || {}, explAs = kS.data().explanationsAs || {};
+  const keys = kS.data().answers, expl = kS.data().explanations || {}, explAs = kS.data().explanationsAs || {}, explHi = kS.data().explanationsHi || {};
   const list = attemptQuestions(qS.data().questions, attempt, meta).map((q) => ({
     ...q,
     id: attempt.examId + ":" + q.id,
     as: q.as ? { ...q.as, e: explAs[q.id] || q.as.e } : undefined,
+    hi: q.hi ? { ...q.hi, e: explHi[q.id] || q.hi.e } : undefined,
     attemptNo: attempt.attemptNo,
     answer: keys[q.id],
     explanation: expl[q.id] || "",
