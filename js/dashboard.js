@@ -227,13 +227,17 @@ function viewHome() {
   }
   const IC = {
     book: '<svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M9 8h6"/></svg>',
-    bolt: '<svg viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>'
+    bolt: '<svg viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>',
+    redo: '<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v5h5"/></svg>',
+    chart: '<svg viewBox="0 0 24 24"><path d="M4 20V4M4 20h16M9 16v-5M13 16V8M17 16v-7"/></svg>'
   };
   const lock = S.premium ? "" : '<span class="chip gold lk">LOCKED</span>';
   const zone = `<div class="muted small eyebrow" style="margin:6px 0 8px">PRACTICE</div>
     <div class="tiles">
       <a class="tile" href="${S.premium ? "practice.html?m=practice" : "#"}" ${S.premium ? "" : 'data-go="account"'}>${lock}<div class="ic">${IC.book}</div><b>Practice</b><span>Any subject</span></a>
       <a class="tile" href="${S.premium ? "practice.html?m=daily" : "#"}" ${S.premium ? "" : 'data-go="account"'}>${lock}<div class="ic">${IC.bolt}</div><b>Daily quiz</b><span>5 questions a day</span></a>
+      <a class="tile" href="${S.premium ? "practice.html?m=mistakes" : "#"}" ${S.premium ? "" : 'data-go="account"'}>${lock}<div class="ic">${IC.redo}</div><b>My Mistakes</b><span>Fix wrong answers</span></a>
+      <a class="tile" href="${S.premium ? "practice.html?m=progress" : "#"}" ${S.premium ? "" : 'data-go="account"'}>${lock}<div class="ic">${IC.chart}</div><b>My progress</b><span>Subject-wise</span></a>
     </div>`;
   const best = S.ctx.scores.reduce((a, b) => Math.max(a, b.percent || 0), 0);
   const recent = [...S.ctx.scores].sort((a, b) => (b.gradedAt || 0) - (a.gradedAt || 0)).slice(0, 3);

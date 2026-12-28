@@ -2,14 +2,15 @@
 // One page, three modes: practice.html?m=practice | daily | demo
 import { requireLogin, isPremiumActive } from "./auth.js";
 import { db, doc, getDoc } from "./fb.js";
-import { optionOrder, hashStr, seededRandom, localize, isAssam } from "./logic.js";
+import { optionOrder, hashStr, seededRandom, localize, isAssam, mistakesOf, subjectStats, fixKey } from "./logic.js";
+import { loadHistory } from "./history.js";
 import { getLang, setLang, langBtnLabel } from "./lang.js";
 import { esc } from "./ui.js";
 import { toggleSaved, isSaved, listSaved, reportQuestion } from "./saved.js";
 
 const screen = document.getElementById("screen");
 const mode = new URLSearchParams(location.search).get("m") || "practice";
-const TITLES = { practice: "Practice by subject", daily: "Daily quiz", demo: "Free demo exam" };
+const TITLES = { practice: "Practice by subject", daily: "Daily quiz", demo: "Free demo exam", mistakes: "My Mistakes", progress: "My progress" };
 const LOGO = '<div class="logo"><i class="mark"></i>BHARTI <span>AI</span></div>';
 const top = () => `<div class="topbar"><a class="btn sm ghost" href="dashboard.html">&larr; Home</a>${LOGO}</div>`;
 const shuffle = (a) => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
@@ -25,6 +26,8 @@ requireLogin(async (user, profile) => {
     if (mode === "demo") return await demo(premium);
     if (!premium) return lock();
     if (mode === "daily") return await daily();
+    if (mode === "mistakes") return await mistakes();
+    if (mode === "progress") return await progress();
     return await practice();
   } catch (e) {
     screen.innerHTML = top() + '<div class="card">Could not load this page. Please check your connection and try again.</div>';
@@ -107,7 +110,7 @@ function runQuiz({ title, qs, feedback, marks, onDone }) {
       <div id="after"></div></div><div class="card"><h3>Review</h3>${review}</div>`;
     screen.querySelectorAll("[data-rsv]").forEach((b) => b.onclick = () => { b.textContent = toggleSaved(U.uid, qs[Number(b.dataset.rsv)]) ? "Saved (tap to remove)" : "Save question"; });
     screen.querySelectorAll("[data-rrp]").forEach((b) => b.onclick = () => reportQuestion(U.uid, P, qs[Number(b.dataset.rrp)], mode));
-    onDone({ correct, wrong, pct, after: document.getElementById("after") });
+    onDone({ correct, wrong, pct, picked, after: document.getElementById("after") });
   }
   draw();
 }
@@ -140,6 +143,67 @@ async function pickFromSubject(name, sub, need, seen) {
     if (fresh.length >= need) break;
   }
   return [...fresh, ...used].slice(0, need);
+}
+
+// ---------------------------------------------------------------- my mistakes (from submitted exams)
+const FIXED_KEY = () => "ba_fixed_" + U.uid;
+const loadFixed = () => { try { return new Set(JSON.parse(localStorage.getItem(FIXED_KEY()) || "[]")); } catch (e) { return new Set(); } };
+const failNote = (n) => (n ? `<p class="muted small">${n} exam(s) could not be loaded. Reload to try again.</p>` : "");
+
+async function mistakes() {
+  const { records, failed } = await loadHistory(U.uid);
+  function setup() {
+    const list = mistakesOf(records, loadFixed());
+    const count = {};
+    list.forEach((q) => { count[q.subject] = (count[q.subject] || 0) + 1; });
+    screen.innerHTML = `${top()}<div class="page-title">My Mistakes</div>${failNote(failed)}` + (list.length
+      ? `<div class="card"><p class="sub"><b>${list.length}</b> question(s) you answered wrong in your exams. Answer one correctly here and it leaves this list.</p>
+          <div class="chips" id="subj"><button data-s="*" class="on">All (${list.length})</button>${Object.entries(count).map(([s, n]) => `<button data-s="${esc(s)}">${esc(s)} (${n})</button>`).join("")}</div>
+          <button class="btn" id="go">Practise up to 20</button></div>`
+      : `<div class="card"><h3>${records.length ? "No mistakes left" : "Nothing here yet"}</h3><p class="sub">${records.length ? "Great work! Wrong answers from your next exams will appear here." : "Wrong answers appear here after your exam result is released."}</p><a class="btn" href="dashboard.html">Back to home</a></div>`);
+    if (!list.length) return;
+    let subj = "*";
+    document.getElementById("subj").onclick = (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      subj = b.dataset.s;
+      screen.querySelectorAll("#subj button").forEach((x) => x.classList.toggle("on", x === b));
+    };
+    document.getElementById("go").onclick = () => {
+      const qs = shuffle(list.filter((q) => subj === "*" || q.subject === subj)).slice(0, 20);
+      runQuiz({
+        title: "My Mistakes", qs, feedback: true,
+        onDone: ({ picked, after }) => {
+          const fixed = loadFixed();
+          qs.forEach((q) => { if (picked[q.id] === q.answer) fixed.add(fixKey(q)); });
+          try { localStorage.setItem(FIXED_KEY(), JSON.stringify([...fixed])); } catch (e) { /* ignore */ }
+          after.innerHTML = '<button class="btn" id="again">Back to My Mistakes</button>';
+          document.getElementById("again").onclick = setup;
+        }
+      });
+    };
+  }
+  setup();
+}
+
+// ---------------------------------------------------------------- subject-wise progress
+async function progress() {
+  const { records, failed } = await loadHistory(U.uid);
+  const stats = subjectStats(records);
+  if (!stats.length) {
+    screen.innerHTML = `${top()}<div class="page-title">My progress</div>${failNote(failed)}<div class="card"><p class="sub">Your progress appears here after your first exam result is released.</p><a class="btn" href="dashboard.html">Back to home</a></div>`;
+    return;
+  }
+  const colour = (a) => (a >= 70 ? "var(--ok)" : a >= 40 ? "var(--accent)" : "var(--danger)");
+  const total = stats.reduce((a, s) => a + s.total, 0), right = stats.reduce((a, s) => a + s.correct, 0);
+  const weak = stats[0], strong = stats[stats.length - 1];
+  screen.innerHTML = `${top()}<div class="page-title">My progress</div>${failNote(failed)}
+    <div class="grid3"><div class="stat"><b>${Math.round((right / total) * 100)}%</b><span>Overall</span></div>
+      <div class="stat"><b style="color:var(--ok)">${right}</b><span>Correct</span></div><div class="stat"><b>${total}</b><span>Questions</span></div></div>
+    <div class="card"><h3>Subject-wise</h3>${stats.map((s) => `<div style="margin-top:12px"><div class="row2"><b>${esc(s.subject)}</b><b style="color:${colour(s.accuracy)}">${s.accuracy}%</b></div>
+      <div class="bar"><i style="width:${s.accuracy}%;background:${colour(s.accuracy)}"></i></div>
+      <div class="muted small">${s.correct} correct &bull; ${s.wrong} wrong &bull; ${s.total - s.correct - s.wrong} skipped</div></div>`).join("")}</div>
+    ${stats.length > 1 ? `<div class="card"><p class="sub">Strongest: <b>${esc(strong.subject)}</b>. Needs work: <b>${esc(weak.subject)}</b>.</p>
+      <a class="btn" href="practice.html?m=mistakes">Practise my mistakes</a></div>` : ""}`;
 }
 
 // ---------------------------------------------------------------- practice by subject

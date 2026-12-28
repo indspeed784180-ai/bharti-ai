@@ -176,6 +176,30 @@ export function releaseAtMs(meta, submittedMs, settings) {
   return at;
 }
 
+// ---------- My Mistakes and subject progress ----------
+// records: one per question per submitted exam attempt. Only the newest attempt of each question counts.
+export function latestAnswers(records) {
+  const last = new Map();
+  for (const r of records) {
+    const old = last.get(r.id);
+    if (!old || r.attemptNo > old.attemptNo) last.set(r.id, r);
+  }
+  return [...last.values()];
+}
+export const fixKey = (r) => r.id + ":" + r.attemptNo;
+export const mistakesOf = (records, fixed) =>
+  latestAnswers(records).filter((r) => r.picked !== null && r.picked !== r.answer && !fixed.has(fixKey(r)));
+export function subjectStats(records) {
+  const by = {};
+  for (const r of latestAnswers(records)) {
+    const s = (by[r.subject] = by[r.subject] || { subject: r.subject, total: 0, correct: 0, wrong: 0 });
+    s.total++;
+    if (r.picked === null) continue;
+    if (r.picked === r.answer) s.correct++; else s.wrong++;
+  }
+  return Object.values(by).map((s) => ({ ...s, accuracy: Math.round((s.correct / s.total) * 100) })).sort((a, b) => a.accuracy - b.accuracy);
+}
+
 // ---------- CSV ----------
 export function parseCSV(text) {
   text = String(text || "").replace(/^﻿/, "");
