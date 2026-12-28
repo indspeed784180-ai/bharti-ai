@@ -440,3 +440,6 @@ table.t th { color: var(--muted); font-weight: 600; font-size: 12px; text-transf
 .countdown { text-align: center; font-weight: 800; font-size: 26px; font-variant-numeric: tabular-nums; color: var(--text); margin: 4px 0; }
 
 .netbar { position: fixed; pointer-events: none; left: 10px; right: 10px; bottom: 70px; z-index: 100; padding: 11px 14px; border-radius: 12px; background: #5c1f27; border: 1px solid var(--danger); color: #fff; font-size: 13px; font-weight: 600; text-align: center; }
+
+/* figure questions */
+.qimg { display: block; width: 100%; max-width: 440px; height: auto; margin: 0 auto 16px; background: #fff; border-radius: 12px; }
