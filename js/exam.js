@@ -108,6 +108,18 @@ async function start() {
   }
 }
 
+// ------------------------------------------------------------ connection warning
+function netBar() {
+  let el = document.getElementById("netbar");
+  if (navigator.onLine) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement("div"); el.id = "netbar"; el.className = "netbar"; el.setAttribute("role", "alert"); document.body.appendChild(el); }
+  el.textContent = submitting
+    ? "No internet. Keep this page open. Your answers will be sent when you are back online."
+    : "No internet. Keep this page open and turn your data on before you submit.";
+}
+window.addEventListener("online", netBar);
+window.addEventListener("offline", netBar);
+
 // ------------------------------------------------------------ running
 async function begin() {
   screen.innerHTML = '<div class="card muted">Preparing your paper...</div>';
@@ -127,8 +139,9 @@ async function begin() {
   restore();
   cur = 0;
   if (questions[0]) seen[questions[0].id] = 1;
-  window.onbeforeunload = (e) => { if (!submitting) { e.preventDefault(); e.returnValue = ""; } };
+  window.onbeforeunload = (e) => { e.preventDefault(); e.returnValue = ""; }; // removed only after the answers are saved
   draw();
+  netBar();
   timer = setInterval(tick, 1000);
 }
 
@@ -260,6 +273,7 @@ async function doSubmit(auto) {
   clearInterval(timer);
   document.querySelectorAll(".overlay").forEach((x) => x.remove());
   screen.innerHTML = `<div class="card"><h3>${auto ? "Time is up. " : ""}Submitting your answers...</h3><p class="sub">Please do not close this page.</p></div>`;
+  netBar();
   // _q freezes the exact questions this user was given, so later edits to the pool never change the result
   const responses = { ...resp, _q: questions.map((q) => q.id) };
   try {
@@ -269,11 +283,16 @@ async function doSubmit(auto) {
     });
   } catch (e) {
     const late = e && e.code === "permission-denied";
+    if (late) window.onbeforeunload = null;
     screen.innerHTML = `<div class="card warn"><h3>${late ? "Your answers could not be submitted" : "Could not submit"}</h3>
       <p class="sub">${late ? "The exam window has closed, so this attempt was not accepted. You can try again tomorrow."
                             : "Please check your internet connection. Your answers are saved on this device."}</p>
       ${late ? '<a class="btn" href="dashboard.html">Back to home</a>' : '<button class="btn" id="retry">Try again</button>'}</div>`;
-    if (!late) document.getElementById("retry").onclick = () => { submitting = false; doSubmit(auto); };
+    if (!late) {
+      const again = () => { window.removeEventListener("online", again); submitting = false; doSubmit(auto); };
+      document.getElementById("retry").onclick = again;
+      window.addEventListener("online", again); // send by itself when the internet returns
+    }
     return;
   }
   try { await ensureScore(user.uid, session.id); } catch (e) { /* the result page will retry */ }

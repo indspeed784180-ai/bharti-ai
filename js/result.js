@@ -93,6 +93,8 @@ function show({ score, meta, qs, keys, expl, explAs, attempt, g }) {
     <div class="card"><h3>Subject-wise</h3>
       <table class="t"><tr><th>Subject</th><th>Correct</th><th>Wrong</th><th>Skipped</th><th>Accuracy</th></tr>${rows}</table></div>
     ${tips}
+    ${ok ? `<div class="card gold"><h3>Your certificate is ready</h3><p class="sub">You passed this mock exam. Download your certificate or share it with friends.</p>
+      <button class="btn" id="certBtn">Get my certificate</button></div>` : ""}
     <div class="card"><h3>Share your result</h3><p class="sub">Make a picture of your score and share it with friends.</p>
       <button class="btn" id="shareBtn">Share my result</button></div>
     <div class="card"><h3>Review your answers</h3>
@@ -132,6 +134,8 @@ function show({ score, meta, qs, keys, expl, explAs, attempt, g }) {
   const rl = document.getElementById("rlang");
   if (rl) rl.onclick = () => { setLang(getLang(PROFILE) === "as" ? "en" : "as"); rl.textContent = langBtnLabel(PROFILE); draw(curF); };
   document.getElementById("shareBtn").onclick = () => shareCard({ score, meta, name: PROFILE.name });
+  const cb = document.getElementById("certBtn");
+  if (cb) cb.onclick = () => certificate({ score, meta, name: PROFILE.name, when: attempt.submittedAt.toMillis() });
   document.querySelectorAll("#fc button").forEach((b) => b.onclick = () => {
     document.querySelectorAll("#fc button").forEach((x) => x.classList.toggle("active", x === b));
     curF = b.dataset.f; draw(curF);
@@ -166,6 +170,39 @@ async function shareCard({ score, meta, name }) {
     if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], text });
     else {
       const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "bharti-ai-result.png";
+      document.body.appendChild(a); a.click(); a.remove();
+    }
+  } catch (e) { /* share cancelled */ }
+  btn.disabled = false;
+}
+
+// Landscape certificate for a passed mock exam, drawn on the phone and shared or downloaded
+async function certificate({ score, meta, name, when }) {
+  const btn = document.getElementById("certBtn"); btn.disabled = true;
+  try {
+    const W = 1600, H = 1130, c = document.createElement("canvas"); c.width = W; c.height = H;
+    const x = c.getContext("2d"), F = "system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
+    x.fillStyle = "#fffdf7"; x.fillRect(0, 0, W, H);
+    x.strokeStyle = "#0b1d44"; x.lineWidth = 18; x.strokeRect(34, 34, W - 68, H - 68);
+    x.strokeStyle = "#d9a02b"; x.lineWidth = 4; x.strokeRect(62, 62, W - 124, H - 124);
+    ["#ff9933", "#ffffff", "#138808"].forEach((col, i) => { x.fillStyle = col; x.fillRect(W / 2 - 180 + i * 120, 62, 120, 12); });
+    await new Promise((res) => { const im = new Image(); im.onload = () => { x.drawImage(im, W / 2 - 80, 105, 160, 160); res(); }; im.onerror = res; im.src = "logo.png"; });
+    const line = (text, y, font, col) => { x.font = `${font} ${F}`; x.fillStyle = col; x.fillText(text, W / 2, y, W - 220); };
+    x.textAlign = "center";
+    line("BHARTI AI", 325, "800 40px", "#b7801a");
+    line("Certificate of Achievement", 420, "800 76px", "#0b1d44");
+    line("This is to certify that", 510, "400 34px", "#56617a");
+    line(String(name || "").trim(), 610, "800 72px", "#0b1d44");
+    x.fillStyle = "#d9a02b"; x.fillRect(W / 2 - 330, 640, 660, 3);
+    line(`has passed the ${meta.title} mock exam`, 720, "500 38px", "#56617a");
+    line(`Score ${Math.round(score.percent)}%  |  ${score.marks} / ${score.maxMarks} marks`, 810, "700 46px", "#138808");
+    line(new Date(when).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }), 890, "600 34px", "#0b1d44");
+    line("Practice mock exam certificate. Not a government or SSC certificate.", 1020, "400 26px", "#7a8398");
+    const blob = await new Promise((res) => c.toBlob(res, "image/png"));
+    const file = new File([blob], "bharti-ai-certificate.png", { type: "image/png" });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file] });
+    else {
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "bharti-ai-certificate.png";
       document.body.appendChild(a); a.click(); a.remove();
     }
   } catch (e) { /* share cancelled */ }
