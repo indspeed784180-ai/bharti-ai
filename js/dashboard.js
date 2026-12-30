@@ -1,7 +1,7 @@
 import { requireLogin, logout, STATES } from "./auth.js";
 import { loadContext } from "./data.js";
 import { ensureBoard, ensureScore } from "./grade.js";
-import { examStates, trackCtx, dispDay, trackOfDay, TRACKS, tracksFor, isAssam, canStartNow, DAY_MS, rewardStatus, REWARD_TAG, streakInfo, earnedBadges, weekKey } from "./logic.js";
+import { examStates, trackCtx, dispDay, trackOfDay, TRACKS, tracksFor, isAssam, canStartNow, openAtMs, DAY_MS, rewardStatus, REWARD_TAG, streakInfo, earnedBadges, weekKey } from "./logic.js";
 import { getTrack, setTrack } from "./lang.js";
 import { esc, toast, firstName, fmtDate, fmtDateTime, daysLeft, tsMs, copyText } from "./ui.js";
 import {
@@ -81,7 +81,9 @@ async function doLogout() { await logout(); location.href = "index.html"; }
 
 // ---------------------------------------------------------------- HOME
 function nextAction() {
-  const st = S.states.find((x) => !["passed"].includes(x.status));
+  const open = S.states.filter((x) => x.meta.openAt && x.status === "ready").sort((a, b) => openAtMs(b.meta) - openAtMs(a.meta))[0];
+  const soon = S.states.filter((x) => x.status === "scheduled" && openAtMs(x.meta) - Date.now() < DAY_MS).sort((a, b) => openAtMs(a.meta) - openAtMs(b.meta))[0];
+  const st = S.states.find((x) => x.status === "inprogress") || open || soon || S.states.find((x) => !["passed"].includes(x.status));
   if (!S.states.length) return { html: '<p class="sub">No exams have been published for this course yet. Please check back soon.</p>' };
   if (!st) return { html: '<p class="sub">You have cleared every exam published so far. Great work! New exams will appear here.</p>' };
   const m = st.meta;
@@ -98,7 +100,11 @@ function nextAction() {
   }
   if (st.status === "locked") return { html: head + '<p class="sub">Pass the previous exam to unlock this one.</p>' };
   const label = st.status === "retry" ? "Retry exam" : "Start exam";
-  if (!canStartNow(examTime())) {
+  if (st.status === "scheduled") {
+    return { html: head + `<p class="sub">This exam starts on <b>${fmtDateTime(openAtMs(m))}</b>. Get ready and all the best!</p>
+      <div class="countdown" data-until="${openAtMs(m)}">${left(openAtMs(m))}</div>` };
+  }
+  if (!openAtMs(m) && !canStartNow(examTime())) {
     return { html: head + `<p class="sub">Your exam time is ${fmtTime(examTime())}. You can change it in Account.</p>${countdown(false)}` };
   }
   return { html: head + `<a class="btn" href="${go}">${label}</a>` };
@@ -296,7 +302,7 @@ function viewExams() {
     const best = mine.reduce((a, b) => Math.max(a, b.percent || 0), 0);
     const map = {
       passed: ["ok", "Passed"], ready: ["gold", "Ready"], retry: ["gold", "Retry"], wait: ["info", "Tomorrow"],
-      inprogress: ["info", "In progress"], pending: ["info", "Result pending"], locked: ["", "Locked"]
+      inprogress: ["info", "In progress"], pending: ["info", "Result pending"], locked: ["", "Locked"], scheduled: ["info", "Scheduled"]
     };
     const [cls, label] = map[st.status];
     let action = "";
@@ -307,6 +313,7 @@ function viewExams() {
     return `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center">
       <h3 style="margin:0">Day ${dispDay(m.dayNumber)}</h3><span class="chip ${cls}">${label}</span></div>
       <p class="sub" style="margin:6px 0 0">${esc(m.title)}</p>
+      ${st.status === "scheduled" ? `<p class="sub" style="margin:6px 0">Starts on <b>${fmtDateTime(openAtMs(m))}</b></p>` : ""}
       <div class="muted small">${qCount(m)} questions &bull; ${m.durationMin} min${mine.length ? ` &bull; Best ${Math.round(best)}% &bull; ${mine.length} attempt${mine.length > 1 ? "s" : ""}` : ""}</div>
       ${action}${res}</div>`;
   }).join("");

@@ -15,6 +15,12 @@ export function canStartNow(examTime, now = new Date()) {
   return mins >= (h || 0) * 60 + (m || 0);
 }
 
+// Exam time set by the admin for one exam (0 = no fixed time)
+export const openAtMs = (meta) => {
+  const t = meta && meta.openAt;
+  return t ? (t.toMillis ? t.toMillis() : Number(t) || 0) : 0;
+};
+
 // Work out the state of every exam for one user.
 // ctx = { metas, scores, sessions, attemptIds }
 // status: passed | pending | inprogress | ready | retry | wait | locked
@@ -46,13 +52,16 @@ export function examStates(ctx, now = Date.now()) {
       } else {
         status = "retry"; reason = "failed";
       }
+    } else if (openAtMs(meta)) {
+      // a timed exam opens for everyone at its time, whatever happened on earlier days
+      status = now >= openAtMs(meta) ? "ready" : "scheduled";
     } else {
       const prevOk = i === 0 || passedDays.has(metas[i - 1].dayNumber);
       status = prevOk ? "ready" : "locked";
     }
 
     if (status === "retry" && istDate(last.startedAt) === today) status = "wait";
-    else if ((status === "ready" || status === "retry") && startedToday) status = "wait";
+    else if ((status === "retry" || (status === "ready" && !openAtMs(meta))) && startedToday) status = "wait";
 
     return { meta, status, reason, last };
   });

@@ -1,7 +1,7 @@
 import { requireLogin } from "./auth.js";
 import { loadContext } from "./data.js";
 import { ensureScore } from "./grade.js";
-import { examStates, trackCtx, canStartNow, buildPaper, optionOrder, localize, dispDay, trackOfMeta, isAssam, releaseAtMs } from "./logic.js";
+import { examStates, trackCtx, canStartNow, buildPaper, optionOrder, localize, dispDay, trackOfMeta, isAssam, releaseAtMs, openAtMs } from "./logic.js";
 import { getLang, nextLang, langList, langBtnLabel } from "./lang.js";
 import { esc, toast, firstName, figure } from "./ui.js";
 import { db, doc, getDoc, setDoc, serverTimestamp } from "./fb.js";
@@ -26,6 +26,11 @@ const fmtTime = (hhmm) => {
   const [h, m] = hhmm.split(":").map(Number);
   return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
 };
+const fmtAt = (ms) => new Date(ms).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+const leftStr = (ms) => {
+  const s = Math.max(0, Math.ceil((ms - Date.now()) / 1000)), d = Math.floor(s / 86400);
+  return (d ? d + "d " : "") + [Math.floor(s / 3600) % 24, Math.floor(s / 60) % 60, s % 60].map((x) => String(x).padStart(2, "0")).join(":");
+};
 const paperSize = () => {
   if (meta.paperSize) return meta.paperSize;
   const c = meta.counts || {};
@@ -48,14 +53,15 @@ requireLogin(async (u, p) => {
 
   if (st.status === "inprogress") { session = st.last; return begin(); }
   if (!premium) return back("#account");
-  if (st.status === "ready" || st.status === "retry") return intro(st);
+  if (["ready", "retry", "scheduled"].includes(st.status)) return intro(st);
   back();
 });
 
 // ------------------------------------------------------------ intro
 function intro(st) {
   const time = profile.examTime || "18:00";
-  const open = canStartNow(time);
+  const at = openAtMs(meta);
+  const open = at ? Date.now() >= at : canStartNow(time);
   const sections = meta.quotas
     ? (meta.subjectOrder || Object.keys(meta.quotas)).filter((s) => meta.quotas[s])
         .map((s) => `<div class="item"><div class="t">${esc(s)}</div><b>${meta.quotas[s]}</b></div>`).join("")
@@ -63,6 +69,10 @@ function intro(st) {
   screen.innerHTML = `
     <div class="topbar"><a class="btn sm ghost" href="dashboard.html">&larr; Back</a><div class="logo"><i class="mark"></i>BHARTI <span>AI</span></div></div>
     <div class="page-title">Day ${dispDay(meta.dayNumber)}: ${esc(meta.title)}</div>
+    ${at && !open ? `<div class="card gold" style="text-align:center"><span class="chip gold">EXAM SCHEDULED</span>
+      <h3 style="margin-top:10px">Get ready, ${esc(firstName(profile.name))}!</h3>
+      <p class="sub">Your exam starts on <b>${fmtAt(at)}</b>. Revise calmly, keep a pen and paper ready and check your internet. All the best!</p>
+      <div class="countdown" id="cd">${leftStr(at)}</div></div>` : ""}
     <div class="card">
       <div class="grid2">
         <div class="stat"><b>${paperSize()}</b><span>Questions</span></div>
@@ -74,15 +84,22 @@ function intro(st) {
     ${sections ? `<div class="card"><h3>Sections</h3>${sections}</div>` : ""}
     <div class="card"><h3>Instructions</h3>
       <ol class="steps">
-        <li>You need ${meta.passPercent}% to pass and unlock the next day.</li>
+        <li>You need ${meta.passPercent}% to pass${at ? "" : " and unlock the next day"}.</li>
         <li>The timer starts when you press Start and cannot be paused.</li>
         <li>You can move between sections and questions at any time.</li>
         <li>Answers are not marked right or wrong during the exam. You will see everything in your result.</li>
         <li>The exam is submitted automatically when the time ends.</li>
-        <li>Your paper is unique to you. Only one exam can be started per day.</li>
+        <li>Your paper is unique to you.${at ? "" : " Only one exam can be started per day."}</li>
       </ol></div>
-    <button class="btn" id="go" ${open ? "" : "disabled"}>${open ? (st.status === "retry" ? "Start retry" : "Start exam") : "Opens at " + fmtTime(time)}</button>`;
+    <button class="btn" id="go" ${open ? "" : "disabled"}>${open ? (st.status === "retry" ? "Start retry" : "Start exam") : "Opens " + (at ? fmtAt(at) : "at " + fmtTime(time))}</button>`;
   document.getElementById("go").onclick = start;
+  if (at && !open) {
+    const tick = setInterval(() => {
+      const el = document.getElementById("cd");
+      if (!el) return clearInterval(tick);
+      if (Date.now() >= at) { clearInterval(tick); intro({ ...st, status: "ready" }); } else el.textContent = leftStr(at);
+    }, 1000);
+  }
 }
 
 async function start() {
@@ -91,6 +108,7 @@ async function start() {
     const ctx = await loadContext(user.uid); // re-check right before starting
     const st = examStates(trackCtx(ctx, trackOfMeta(meta))).find((s) => s.meta.id === examId);
     if (!st || !["ready", "retry"].includes(st.status)) return back();
+    meta = st.meta;
     const attemptNo = (st.last ? st.last.attemptNo : 0) + 1;
     const id = `${user.uid}_${meta.id}_a${attemptNo}`;
     const t0 = Date.now();
@@ -103,7 +121,7 @@ async function start() {
     session = { id, uid: user.uid, examId: meta.id, dayNumber: meta.dayNumber, attemptNo, startedAt };
     begin();
   } catch (e) {
-    toast("Could not start the exam. Check your subscription and connection.", "err");
+    toast(openAtMs(meta) ? "Could not start. The exam may not be open yet; check your phone clock, subscription and connection." : "Could not start the exam. Check your subscription and connection.", "err");
     btn.disabled = false; btn.textContent = "Start exam";
   }
 }
