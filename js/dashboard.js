@@ -11,7 +11,7 @@ import {
 const $ = (id) => document.getElementById(id);
 const view = $("view");
 const S = { tab: "home", uid: null, profile: null, premium: false, ctx: null, states: [], board: null,
-            friends: null, top: null, payments: null, rankMode: "friends", rankPeriod: "week", topWeek: null, track: "ssc" };
+            friends: null, top: null, payments: null, rankMode: "friends", rankPeriod: "week", topWeek: null, track: "ssc", jobs: null };
 
 requireLogin(async (user, profile) => {
   if (!profile) {
@@ -27,9 +27,10 @@ requireLogin(async (user, profile) => {
     b.onclick = () => { S.tab = b.dataset.tab; history.replaceState(null, "", "#" + S.tab); render(); };
   });
   const h = location.hash.replace("#", "");
-  if (["home", "exams", "rank", "refer", "account"].includes(h)) S.tab = h;
+  if (["home", "exams", "rank", "refer", "account", "jobs"].includes(h)) S.tab = h;
   await refreshAll();
   render();
+  loadJobs();
 });
 
 function isActive(p) {
@@ -71,8 +72,8 @@ async function refreshAll() {
 }
 
 function render() {
-  document.querySelectorAll(".nav button").forEach((b) => b.classList.toggle("active", b.dataset.tab === S.tab));
-  const fn = { home: viewHome, exams: viewExams, rank: viewRank, refer: viewRefer, account: viewAccount }[S.tab];
+  document.querySelectorAll(".nav button").forEach((b) => b.classList.toggle("active", b.dataset.tab === (S.tab === "jobs" ? "home" : S.tab)));
+  const fn = { jobs: viewJobs, home: viewHome, exams: viewExams, rank: viewRank, refer: viewRefer, account: viewAccount }[S.tab];
   fn();
   window.scrollTo(0, 0);
 }
@@ -253,6 +254,7 @@ function viewHome() {
     ${s.announcement ? `<div class="card"><span class="chip info">NOTICE</span><p style="margin:8px 0 0">${esc(s.announcement)}</p></div>` : ""}
     ${S.premium ? exam + sub : sub + exam}
     ${renewCard()}
+    <a class="linkrow" href="#jobs" data-go="jobs"><span>Assam job vacancies${openJobs().length ? ` <em class="chip ok" style="font-style:normal">${openJobs().length} open</em>` : ""}</span><span aria-hidden="true">&rsaquo;</span></a>
     ${zone}
     ${rewardCard()}
     ${S.premium ? "" : streakCard()}
@@ -285,6 +287,39 @@ function bindGo() {
   view.querySelectorAll("[data-go]").forEach((b) => {
     b.onclick = (e) => { e.preventDefault(); S.tab = b.dataset.go; history.replaceState(null, "", "#" + S.tab); render(); };
   });
+}
+
+// ---------------------------------------------------------------- JOBS
+// Vacancies are added by the admin. A job stays visible until the end of its last date (India time).
+async function loadJobs() {
+  try {
+    S.jobs = (await getDocs(collection(db, "jobs"))).docs.map((d) => ({ id: d.id, ...d.data() }));
+  } catch (e) { S.jobs = false; }
+  if (S.tab === "home" || S.tab === "jobs") render();
+}
+const todayIST = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+const openJobs = () => (S.jobs || []).filter((j) => !j.lastDate || j.lastDate >= todayIST())
+  .sort((a, b) => (a.lastDate || "9999").localeCompare(b.lastDate || "9999"));
+const webUrl = (u) => /^https?:\/\//i.test(u || "");
+
+function jobCard(j) {
+  const n = j.lastDate ? Math.round((Date.parse(j.lastDate) - Date.parse(todayIST())) / DAY_MS) : null;
+  const chip = n === null ? "" : `<span class="chip ${n <= 3 ? "bad" : "ok"}">${n === 0 ? "Last day today" : n === 1 ? "1 day left" : n + " days left"}</span>`;
+  const row = (k, v) => v ? `<div class="sub" style="margin:2px 0">${k}: <b>${esc(v)}</b></div>` : "";
+  return `<div class="card">${chip}<h3 style="margin-top:8px">${esc(j.title)}</h3>
+    ${row("Department", j.org)}${row("Posts", j.posts)}${row("Qualification", j.qualification)}${row("Age", j.age)}
+    ${row("Last date", j.lastDate ? fmtDate(Date.parse(j.lastDate)) : "")}
+    ${webUrl(j.applyUrl) ? `<a class="btn" target="_blank" rel="noopener" href="${esc(j.applyUrl)}">Apply on official website</a>` : ""}
+    ${webUrl(j.noticeUrl) ? `<a class="linkrow" style="margin:10px 0 0" target="_blank" rel="noopener" href="${esc(j.noticeUrl)}"><span>Read the official notification</span><span aria-hidden="true">&rsaquo;</span></a>` : ""}</div>`;
+}
+
+function viewJobs() {
+  const list = openJobs();
+  view.innerHTML = `<div class="page-title">Assam job vacancies</div>
+    <p class="sub">Bharti AI is not a government website. Always read the official notification before you apply or pay any fee.</p>
+    ${S.jobs === null ? '<div class="card skel" aria-label="Loading"><i></i><i></i><i></i></div>'
+      : S.jobs === false ? '<div class="card"><p class="sub">Could not load the vacancies. Check your connection and try again.</p></div>'
+      : list.map(jobCard).join("") || '<div class="card"><p class="sub">No open vacancies right now. Please check again soon.</p></div>'}`;
 }
 
 // ---------------------------------------------------------------- EXAMS
