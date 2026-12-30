@@ -354,6 +354,14 @@ function exams() {
       <div id="pv"></div>
     </div>
 
+    <div class="card"><h3>Exam time for many days</h3>
+      <p class="sub">The first day gets this date and time, and every next day the same time one day later. These exams are also made Live.</p>
+      <label for="scTrack">Course</label><select id="scTrack">${Object.values(TRACKS).map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select>
+      <div class="grid2"><div><label for="scFrom">From day</label><input id="scFrom" type="number" min="1" value="1"></div>
+      <div><label for="scTo">To day</label><input id="scTo" type="number" min="1" value="30"></div></div>
+      <label for="scAt">Date and time of the first day</label><input id="scAt" type="datetime-local">
+      <button class="btn" id="scGo">Set exam times</button></div>
+
     <div class="card"><h3>Release control</h3>
       <p class="sub">Keep upcoming days hidden. Make only the next few days Live.</p>
       <select id="lvTrack">${Object.values(TRACKS).map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select>
@@ -378,11 +386,16 @@ function exams() {
   $("prev").onclick = preview;
   $("bGo").onclick = createFromBank;
   $("lvGo").onclick = liveUpTo;
+  $("scGo").onclick = scheduleMany;
   $("content").onclick = async (e) => {
     const c = e.target.closest("button[data-course]");
     if (c) { A.course = c.dataset.course; A.day = ""; return examList(); }
+    const w = e.target.closest("button[data-wipe]");
+    if (w) return deleteAll(w.dataset.wipe);
     const b = e.target.closest("button[data-a]"); if (!b) return;
     const m = A.metas.find((x) => x.id === b.dataset.id);
+    if (b.dataset.a === "settime") return setTime(m, $("tm_" + m.id).value);
+    if (b.dataset.a === "notime") return setTime(m, null);
     if (b.dataset.a === "publish-now") return publishNow(m);
     if (b.dataset.a === "tg") return toggleStatus(m);
     if (b.dataset.a === "dl") return exportExam(m);
@@ -429,6 +442,8 @@ function makeMeta({ day, title, status, dur, mc, neg, pass, questions, quotaStr,
     meta.subjectOrder = order;
     meta.paperSize = Object.keys(pool).reduce((a, s) => a + (quotas[s] ? Math.min(quotas[s], pool[s]) : pool[s]), 0);
   }
+  const old = A.metas.find((m) => m.dayNumber === day);
+  if (old && old.openAt) meta.openAt = old.openAt; // replacing the questions keeps the exam time
   return meta;
 }
 
@@ -583,6 +598,53 @@ async function exportExam(m) {
   } catch (e) { toast("Could not download.", "err"); }
 }
 
+// value for a datetime-local box, in this device's time
+function localInput(ms) {
+  return new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
+async function setTime(m, value) {
+  if (value === "") return toast("Choose the date and time first.", "err");
+  try {
+    await updateDoc(doc(db, "examMeta", m.id), value === null ? { openAt: null }
+      : { openAt: Timestamp.fromMillis(new Date(value).getTime()), status: "live" });
+    toast(value === null ? "Exam time removed" : "Exam time set and exam is Live", "ok"); await loadAll();
+  } catch (e) { toast("Could not save the time.", "err"); }
+}
+
+async function scheduleMany() {
+  const tk = $("scTrack").value, from = Number($("scFrom").value), to = Number($("scTo").value), at = $("scAt").value;
+  if (!at || !(from >= 1) || !(to >= from)) return toast("Enter the days and the date and time.", "err");
+  const list = A.metas.filter((m) => trackOfMeta(m) === tk && dispDay(m.dayNumber) >= from && dispDay(m.dayNumber) <= to);
+  if (!list.length) return toast("There are no exams for those days.", "err");
+  if (!confirm(`Set the time of ${list.length} ${TRACKS[tk].name} exam(s) and make them Live?`)) return;
+  try {
+    const batch = writeBatch(db);
+    list.forEach((m) => {
+      const d = new Date(at); d.setDate(d.getDate() + dispDay(m.dayNumber) - from);
+      batch.update(doc(db, "examMeta", m.id), { openAt: Timestamp.fromMillis(d.getTime()), status: "live" });
+    });
+    await batch.commit(); toast(`Time set for ${list.length} exams`, "ok"); await loadAll();
+  } catch (e) { toast("Could not save the times.", "err"); }
+}
+
+async function deleteAll(what) {
+  const list = what === "all" ? A.metas : A.metas.filter((m) => trackOfMeta(m) === A.course);
+  if (!list.length) return;
+  const name = what === "all" ? "EVERY course" : TRACKS[A.course].name;
+  if (prompt(`This removes ${list.length} exam(s) of ${name}. Past results stay. Type DELETE to continue.`) !== "DELETE") return toast("Nothing was deleted.", "ok");
+  say("Deleting, please wait...");
+  try {
+    for (let i = 0; i < list.length; i += 100) {
+      const batch = writeBatch(db);
+      list.slice(i, i + 100).forEach((m) => ["examMeta", "examQ", "examKeys"].forEach((c) => batch.delete(doc(db, c, m.id))));
+      await batch.commit();
+    }
+    say(""); toast(`${list.length} exams deleted`, "ok");
+  } catch (e) { say(""); toast("Could not delete everything. Try again.", "err"); }
+  await loadAll();
+}
+
 async function delExam(m) {
   if (!confirm(`Delete Day ${dispDay(m.dayNumber)} (${m.title})? Users' past results stay, but the questions are removed.`)) return;
   try {
@@ -614,13 +676,18 @@ function examList() {
     <label for="dayPick">Day</label><select id="dayPick"><option value="">All days</option>${mine.map((m) =>
       `<option value="${dispDay(m.dayNumber)}" ${String(dispDay(m.dayNumber)) === A.day ? "selected" : ""}>Day ${dispDay(m.dayNumber)}</option>`).join("")}</select>
     ${shown.map((m) => `<div class="row"><div><b>Day ${dispDay(m.dayNumber)}</b> &bull; ${esc(m.title)}
-      <span class="chip ${m.status === "live" ? "ok" : ""}" style="margin-left:6px">${m.status}</span></div>
+      <span class="chip ${m.status === "live" ? "ok" : ""}" style="margin-left:6px">${m.status}</span>${m.openAt ? `<span class="chip gold" style="margin-left:6px">${new Date(m.openAt.toMillis()).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</span>` : ""}</div>
       <div class="meta">${m.paperSize ? `${m.paperSize} questions per user, from a pool of ${m.questionCount}` : `${m.questionCount} questions`} &bull; ${m.durationMin} min &bull; +${m.marksCorrect} / -${m.negative} &bull; Pass ${m.passPercent}%</div>
-      <div class="acts"><button class="btn sm ghost" data-a="tg" data-id="${m.id}">${m.status === "live" ? "Make draft" : "Make live"}</button>
+      <label for="tm_${m.id}">Exam time</label><input type="datetime-local" id="tm_${m.id}" value="${m.openAt ? localInput(m.openAt.toMillis()) : ""}">
+      <div class="acts"><button class="btn sm" data-a="settime" data-id="${m.id}">Set time</button>
+      ${m.openAt ? `<button class="btn sm ghost" data-a="notime" data-id="${m.id}">Remove time</button>` : ""}
+      <button class="btn sm ghost" data-a="tg" data-id="${m.id}">${m.status === "live" ? "Make draft" : "Make live"}</button>
       <button class="btn sm ghost" data-a="publish-now" data-id="${m.id}">Result now</button>
       <button class="btn sm ghost" data-a="dl" data-id="${m.id}">Download CSV</button>
       <button class="btn sm" data-a="rg" data-id="${m.id}">Re-grade</button>
-      <button class="btn sm danger" data-a="del" data-id="${m.id}">Delete</button></div></div>`).join("") || '<p class="sub">No exams in this course.</p>'}`}</div>`;
+      <button class="btn sm danger" data-a="del" data-id="${m.id}">Delete</button></div></div>`).join("") || '<p class="sub">No exams in this course.</p>'}
+    ${mine.length ? `<button class="btn danger" data-wipe="course">Delete all ${mine.length} exams of this course</button>` : ""}`}
+    ${A.metas.length ? `<button class="btn ghost" data-wipe="all">Delete ALL exams (every course, ${A.metas.length})</button>` : ""}</div>`;
   if ($("dayPick")) $("dayPick").onchange = (e) => { A.day = e.target.value; examList(); };
 }
 
