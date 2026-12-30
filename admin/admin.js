@@ -70,7 +70,7 @@ const money = (n) => "₹" + Number(n || 0).toLocaleString("en-IN");
 
 function draw() {
   $("tabs").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.t === A.tab));
-  ({ overview, users, payments, exams, content, reports, settings })[A.tab]();
+  ({ overview, users, payments, exams, content, jobs, reports, settings })[A.tab]();
 }
 
 // ------------------------------------------------------------ OVERVIEW
@@ -92,6 +92,46 @@ function overview() {
       ${soon.map((u) => `<div class="item"><div><div class="t">${esc(u.name)}</div><div class="s">${esc(u.phone)}</div></div><span class="chip bad">${left(u)} days left</span></div>`).join("") || '<p class="sub">No one is expiring soon.</p>'}</div>
     <div class="card"><h3>Top 5 by points</h3>
       ${top.map((b, i) => `<div class="item"><div><div class="t">${i + 1}. ${esc(b.name)}</div><div class="s">${esc(b.state || "")} &bull; ${b.daysPassed || 0} days cleared</div></div><b>${b.points || 0}</b></div>`).join("") || '<p class="sub">No scores yet.</p>'}</div>`;
+}
+
+// ------------------------------------------------------------ JOBS
+const JOB_FIELDS = [["title", "Job title *", "text"], ["org", "Department / board", "text"], ["posts", "Number of posts", "text"],
+  ["qualification", "Qualification", "text"], ["age", "Age limit", "text"], ["lastDate", "Last date to apply *", "date"],
+  ["applyUrl", "Official apply link *", "url"], ["noticeUrl", "Notification link (PDF)", "url"]];
+
+async function jobs(editId) {
+  $("content").innerHTML = '<div class="card"><p class="sub">Loading...</p></div>';
+  let list;
+  try { list = (await getDocs(collection(db, "jobs"))).docs.map((d) => ({ id: d.id, ...d.data() })); }
+  catch (e) { $("content").innerHTML = '<div class="card"><p class="sub">Could not load jobs. Publish the new Firestore rules first.</p></div>'; return; }
+  if (A.tab !== "jobs") return;
+  list.sort((a, b) => String(b.lastDate).localeCompare(String(a.lastDate)));
+  const old = list.find((j) => j.id === editId) || {};
+  const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+  $("content").innerHTML = `
+    <div class="card"><h3>${old.id ? "Edit vacancy" : "Add a vacancy"}</h3>
+      ${JOB_FIELDS.map(([k, l, t]) => `<label for="j_${k}">${l}</label><input id="j_${k}" type="${t}" value="${esc(old[k] || "")}">`).join("")}
+      <button class="btn" id="jSave">${old.id ? "Save changes" : "Add vacancy"}</button>
+      ${old.id ? '<button class="btn ghost" id="jCancel">Cancel</button>' : ""}</div>
+    <div class="card"><h3>Vacancies (${list.length})</h3>
+      ${list.map((j) => `<div class="row"><div><b>${esc(j.title)}</b> <span class="chip ${j.lastDate < today ? "bad" : "ok"}">${j.lastDate < today ? "Closed" : "Open"}</span></div>
+        <div class="meta">${esc(j.org || "")} &bull; Last date ${esc(j.lastDate)}</div>
+        <div class="acts"><button class="btn sm ghost" data-je="${j.id}">Edit</button><button class="btn sm danger" data-jd="${j.id}">Delete</button></div></div>`).join("") || '<p class="sub">No vacancies added yet.</p>'}</div>`;
+  if ($("jCancel")) $("jCancel").onclick = () => jobs();
+  $("jSave").onclick = async () => {
+    const data = Object.fromEntries(JOB_FIELDS.map(([k]) => [k, $("j_" + k).value.trim()]));
+    if (!data.title || !data.lastDate || !data.applyUrl) return toast("Enter the title, last date and apply link.", "err");
+    if ([data.applyUrl, data.noticeUrl].some((u) => u && !/^https?:\/\//i.test(u))) return toast("Links must start with https://", "err");
+    $("jSave").disabled = true;
+    try { await setDoc(doc(db, "jobs", old.id || "job" + Date.now().toString(36)), data); toast("Vacancy saved", "ok"); jobs(); }
+    catch (e) { toast("Could not save. Check that the new rules are published.", "err"); $("jSave").disabled = false; }
+  };
+  $("content").querySelectorAll("[data-je]").forEach((b) => b.onclick = () => { jobs(b.dataset.je); window.scrollTo(0, 0); });
+  $("content").querySelectorAll("[data-jd]").forEach((b) => b.onclick = async () => {
+    if (!confirm("Delete this vacancy?")) return;
+    try { await deleteDoc(doc(db, "jobs", b.dataset.jd)); toast("Deleted", "ok"); } catch (e) { toast("Could not delete.", "err"); }
+    jobs();
+  });
 }
 
 // ------------------------------------------------------------ USERS
