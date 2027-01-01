@@ -443,3 +443,12 @@ table.t th { color: var(--muted); font-weight: 600; font-size: 12px; text-transf
 
 /* figure questions */
 .qimg { display: block; width: 100%; max-width: 440px; height: auto; margin: 0 auto 16px; background: #fff; border-radius: 12px; }
+
+/* Highlighted job vacancies */
+.job-glow { border: 2px solid var(--accent); animation: jobglow 2.4s ease-in-out infinite; }
+@keyframes jobglow { 0%, 100% { box-shadow: 0 0 6px rgba(246,185,59,.25); } 50% { box-shadow: 0 0 22px rgba(246,185,59,.65); } }
+@media (prefers-reduced-motion: reduce) { .job-glow { animation: none; box-shadow: 0 0 14px rgba(246,185,59,.45); } }
+.jobhead { font-size: 16px; color: var(--accent); }
+.jobrow { display: flex; justify-content: space-between; gap: 10px; margin: 10px 0 0; font-size: 14px; }
+.jobrow span { white-space: nowrap; }
+.card.job-glow .btn { display: block; width: 100%; margin-top: 12px; text-align: center; text-decoration: none; }
