@@ -783,6 +783,10 @@ function settings() {
     <label for="sCh">WhatsApp channel link</label><input id="sCh" placeholder="https://whatsapp.com/channel/..." value="${esc(s.channelUrl || "")}">
     <label for="sMail">Support email</label><input id="sMail" type="email" value="${esc(s.supportEmail || "")}">
     <label for="sAnn">Announcement (shown on every user's home screen)</label><textarea id="sAnn" maxlength="300">${esc(s.announcement || "")}</textarea>
+    <h3 style="margin-top:18px">Ads for users without premium</h3>
+    <p class="hint">Leave empty until Google AdSense approves your site.</p>
+    <label for="sAdC">AdSense publisher ID</label><input id="sAdC" placeholder="ca-pub-0000000000000000" value="${esc(s.adClient || "")}">
+    <label for="sAdS">Ad unit (slot) number</label><input id="sAdS" inputmode="numeric" value="${esc(s.adSlot || "")}">
     <h3 style="margin-top:18px">Result schedule (all exams)</h3>
     <label for="sResTime">Daily result time, India time (leave empty for no fixed time)</label>
     <input id="sResTime" type="time" value="${typeof s.resultMinutes === "number" && s.resultMinutes >= 0 ? String(Math.floor(s.resultMinutes / 60)).padStart(2, "0") + ":" + String(s.resultMinutes % 60).padStart(2, "0") : ""}">
@@ -803,7 +807,9 @@ function settings() {
       referralDays: Math.min(90, Math.max(0, Math.floor(Number($("sRef").value) || 0))),
       announcement: $("sAnn").value.trim(),
       resultMinutes: $("sResTime").value ? $("sResTime").value.split(":").reduce((h, m) => Number(h) * 60 + Number(m), 0) : -1,
-      resultDelayMin: Number($("sResDelay").value)
+      resultDelayMin: Number($("sResDelay").value),
+      adClient: $("sAdC").value.trim(),
+      adSlot: $("sAdS").value.trim()
     };
     if (data.channelUrl && !/^https:\/\//i.test(data.channelUrl)) return toast("The channel link must start with https://", "err");
     try { await setDoc(doc(db, "settings", "app"), data, { merge: true }); toast("Settings saved", "ok"); await loadAll(); }
@@ -985,7 +991,7 @@ async function content() {
       getDoc(doc(db, "practiceBank", "_index")), getDoc(doc(db, "demo", "main")),
       getDocs(query(collection(db, "daily"), orderBy("date", "desc"), limit(60)))
     ]);
-    idx = ix.exists() ? ix.data() : null; demoDoc = dm.exists() ? dm.data() : null; dailyN = dl.docs.length;
+    idx = ix.exists() ? ix.data() : null; demoDoc = dm.exists() ? dm.data() : null; dailyN = dl.docs.filter((d) => (d.data().facts || []).length).length;
   } catch (e) { /* show empty state */ }
   const subs = idx && idx.subjects ? Object.entries(idx.subjects) : [];
   $("content").innerHTML = `
@@ -1005,6 +1011,12 @@ async function content() {
       <p class="sub">One point per line: <b>YYYY-MM-DD | text</b>. Points are shown on that date. Days with points: <b>${dailyN}</b>.</p>
       <textarea id="cfText" placeholder="2026-12-20 | India launched ...&#10;2026-12-20 | The RBI announced ..."></textarea>
       <button class="btn" id="cfGo">Save current affairs</button></div>
+
+    <div class="card"><h3>Daily important questions (optional)</h3>
+      <p class="sub">The app already has a built-in set. Upload a CSV to choose your own for a date: up to 5 rows per date, the first 3 are free for everyone.</p>
+      <label for="imFile">CSV file</label><input id="imFile" type="file" accept=".csv,text/csv">
+      <button class="btn" id="imGo">Upload important questions</button>
+      <button class="btn sm ghost" id="imSample">Download sample CSV</button></div>
 
     <div class="card"><h3>3. Free demo exam</h3>
       <p class="sub">Shown to users who have not subscribed. ${demoDoc ? `Current demo: <b>${(demoDoc.questions || []).length}</b> questions.` : "No demo yet."} It is picked at random from the question bank. Press the button again any time for a fresh one.</p>
@@ -1091,6 +1103,37 @@ async function content() {
     try {
       await commitInBatches(Object.entries(by).map(([date, facts]) => (b) => b.set(doc(db, "daily", date), { date, facts, updatedAt: serverTimestamp() }, { merge: true })));
       toast("Current affairs saved", "ok"); content();
+    } catch (e) { toast("Could not save.", "err"); }
+  };
+
+  const IMP_HEAD = ["date", "question_en", "answer_en", "explanation_en", "question_hi", "answer_hi", "explanation_hi", "question_as", "answer_as", "explanation_as"];
+  $("imSample").onclick = () => download("important-questions.csv", "\ufeff" + [IMP_HEAD,
+    [new Date(Date.now() + 19800000).toISOString().slice(0, 10), "Why is 1826 an important year in the history of Assam?", "The Treaty of Yandabo was signed.", "It ended the First Anglo-Burmese War and brought Assam under British control.", "", "", "", "", "", ""]]
+    .map((r) => r.map(csvEscape).join(",")).join("\n"));
+  $("imGo").onclick = async () => {
+    const f = $("imFile").files[0];
+    if (!f) return toast("Choose the CSV file.", "err");
+    const rows = parseCSV(await f.text());
+    const head = (rows.shift() || []).map((x) => x.replace("\ufeff", "").trim().toLowerCase());
+    if (IMP_HEAD.some((h, i) => head[i] !== h)) return toast("The first row must match the sample CSV.", "err");
+    const by = {}, bad = [];
+    rows.forEach((r, i) => {
+      if (!r.some((x) => String(x).trim())) return;
+      const c = IMP_HEAD.map((_, k) => String(r[k] || "").trim());
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(c[0]) || !c[1] || !c[2]) return bad.push(i + 2);
+      const lang = (k) => (c[k] && c[k + 1] ? { q: c[k], a: c[k + 1], e: c[k + 2] } : null);
+      const item = { en: lang(1) };
+      if (lang(4)) item.hi = lang(4);
+      if (lang(7)) item.as = lang(7);
+      (by[c[0]] = by[c[0]] || []).push(item);
+    });
+    if (bad.length) return toast(`Row ${bad.slice(0, 5).join(", ")}: the date (YYYY-MM-DD), question and answer are needed.`, "err");
+    const dates = Object.keys(by);
+    if (!dates.length) return toast("No questions found in the file.", "err");
+    if (dates.some((d) => by[d].length > 5)) return toast("Keep at most 5 questions for one date.", "err");
+    try {
+      await commitInBatches(dates.map((date) => (b) => b.set(doc(db, "daily", date), { date, important: by[date], updatedAt: serverTimestamp() }, { merge: true })));
+      toast(`Important questions saved for ${dates.length} day(s)`, "ok"); content();
     } catch (e) { toast("Could not save.", "err"); }
   };
 
