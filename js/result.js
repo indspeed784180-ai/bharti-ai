@@ -1,12 +1,14 @@
+import { showAd } from "./ads.js";
 import { requireLogin } from "./auth.js";
 import { ensureScore } from "./grade.js";
 import { gradeAttempt, attemptQuestions, optionOrder, PASS_BONUS, localize, explFor, dispDay, releaseAtMs } from "./logic.js";
 import { getLang, nextLang, langList, langBtnLabel } from "./lang.js";
 import { esc, celebrate, figure } from "./ui.js";
+import { isPremiumActive } from "./auth.js";
 import { db, doc, getDoc } from "./fb.js";
 import { toggleSaved, isSaved, reportQuestion } from "./saved.js";
 
-let UID = null, PROFILE = null;
+let UID = null, PROFILE = null, SETTINGS = {};
 
 const screen = document.getElementById("screen");
 const sid = new URLSearchParams(location.search).get("s");
@@ -20,6 +22,7 @@ requireLogin(async (user, profile) => {
     const attempt = attemptSnap.data();
     const metaSnap = await getDoc(doc(db, "examMeta", attempt.examId));
     const setS = await getDoc(doc(db, "settings", "app"));
+    SETTINGS = setS.data() || {};
     const openAt = releaseAtMs(metaSnap.data(), attempt.submittedAt.toMillis(), setS.data());
     if (Date.now() < openAt) {
       const when = new Date(openAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
@@ -73,7 +76,10 @@ function show({ score, meta, qs, keys, expl, explAs, explHi, attempt, g }) {
         <p class="sub">Practice <b>${esc(weak)}</b> for 10 minutes today, then read the explanations of the questions you got wrong below.</p>
         <a class="btn" href="practice.html?m=practice">Practice now</a></div>` : "";
 
-  const next = ok
+  const free = !isPremiumActive(PROFILE);
+  const next = free
+    ? (ok ? "You passed this free exam. Subscribe to get a new exam every day." : "Read the explanations below. Subscribe to practise with a new exam every day.")
+    : ok
     ? "You passed. The next day's exam opens tomorrow."
     : "You did not reach the pass mark. You can retry this exam tomorrow, and the next day unlocks after you pass.";
 
@@ -104,6 +110,7 @@ function show({ score, meta, qs, keys, expl, explAs, explHi, attempt, g }) {
       <button data-f="skipped">Skipped</button><button data-f="correct">Correct</button></div>
       <div id="rev"></div></div>
     <a class="btn" href="dashboard.html">Back to home</a>`;
+  showAd(screen, SETTINGS, !free);
 
   const draw = (f) => {
     const lang = getLang(PROFILE, qs);

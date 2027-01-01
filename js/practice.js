@@ -1,3 +1,5 @@
+import { showAd } from "./ads.js";
+import { important } from "./important.js";
 // Practice by subject, Daily quiz + current affairs, and the free Demo exam.
 // One page, three modes: practice.html?m=practice | daily | demo
 import { requireLogin, isPremiumActive } from "./auth.js";
@@ -15,17 +17,18 @@ const LOGO = '<div class="logo"><i class="mark"></i>BHARTI <span>AI</span></div>
 const top = () => `<div class="topbar"><a class="btn sm ghost" href="dashboard.html">&larr; Home</a>${LOGO}</div>`;
 const shuffle = (a) => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const istToday = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
-let U = null, P = null, PRICE = 0;
+let U = null, P = null, PRICE = 0, SETTINGS = {};
 
 requireLogin(async (user, profile) => {
   U = user; P = profile;
   if (!profile) { location.href = "dashboard.html"; return; }
-  try { const s = await getDoc(doc(db, "settings", "app")); PRICE = Number((s.data() || {}).price) || 0; } catch (e) { /* optional */ }
+  try { const s = await getDoc(doc(db, "settings", "app")); SETTINGS = s.data() || {}; PRICE = Number(SETTINGS.price) || 0; } catch (e) { /* optional */ }
   const premium = isPremiumActive(profile);
   try {
     if (mode === "demo") return await demo(premium);
+    if (mode === "daily") return await daily(premium);
+    if (mode === "important") return await important(screen, top(), premium, SETTINGS);
     if (!premium) return lock();
-    if (mode === "daily") return await daily();
     if (mode === "mistakes") return await mistakes();
     if (mode === "progress") return await progress();
     return await practice();
@@ -287,22 +290,31 @@ async function autoQuiz(date, index) {
   return qs;
 }
 
-async function daily() {
+// Free users get 5 questions a day from a small fixed set (30 days, then it repeats)
+async function freeQuiz(today) {
+  const all = await (await fetch("data/free-quiz.json")).json();
+  const n = Math.floor(Date.parse(today) / 86400000) % (all.length / 5);
+  return all.slice(n * 5, n * 5 + 5);
+}
+
+async function daily(premium) {
   const today = istToday();
-  const [index, dsnap] = await Promise.all([bankIndex(), getDoc(doc(db, "daily", today))]);
+  const [index, dsnap] = await Promise.all([premium ? bankIndex() : {}, getDoc(doc(db, "daily", today))]);
   const dd = dsnap.exists() ? dsnap.data() : {};
   let qs = (dd.quiz || []).map((q, i) => ({ ...q, id: q.id || "d" + i }));
   if (!qs.length && Object.keys(index).length) qs = await autoQuiz(today, index);
+  if (!qs.length && !premium) qs = await freeQuiz(today);
   const facts = (dd.facts || []).map((f) => `<div class="item"><div>${esc(f)}</div></div>`).join("");
   if (!qs.length && !facts) { screen.innerHTML = top() + '<div class="card">Today\'s quiz is not ready yet. Please check back soon.</div>'; return; }
   screen.innerHTML = `${top()}<div class="page-title">Daily quiz</div>
     <div class="muted small" style="margin:-8px 0 12px">Today &bull; ${esc(today)}</div>
     ${facts ? `<div class="card"><span class="chip info">CURRENT AFFAIRS</span><h3 style="margin-top:8px">Today's key points</h3>${facts}</div>` : ""}
     ${qs.length ? `<div class="card"><h3>${qs.length}-question quick quiz</h3><p class="sub">Takes about 3 minutes. Instant answers with explanations. A new quiz every day.</p><button class="btn" id="go">Start quiz</button></div>` : ""}`;
+  showAd(screen, SETTINGS, premium);
   const go = document.getElementById("go");
   if (go) go.onclick = () => runQuiz({
     title: "Daily quiz", qs, feedback: true,
-    onDone: ({ after }) => { after.innerHTML = '<a class="btn" href="dashboard.html">Back to home</a>'; }
+    onDone: ({ after }) => { after.innerHTML = '<a class="btn" href="dashboard.html">Back to home</a>'; showAd(after, SETTINGS, premium); }
   });
 }
 

@@ -1,16 +1,18 @@
 import { requireLogin } from "./auth.js";
 import { loadContext } from "./data.js";
 import { ensureScore } from "./grade.js";
-import { examStates, trackCtx, canStartNow, buildPaper, optionOrder, localize, dispDay, trackOfMeta, isAssam, releaseAtMs, openAtMs } from "./logic.js";
+import { examStates, trackCtx, canStartNow, buildPaper, optionOrder, localize, dispDay, trackOfMeta, trackOfDay, isAssam, releaseAtMs, openAtMs } from "./logic.js";
 import { getLang, nextLang, langList, langBtnLabel } from "./lang.js";
 import { esc, toast, firstName, figure } from "./ui.js";
 import { db, doc, getDoc, setDoc, serverTimestamp } from "./fb.js";
+import { freeDay, loadUse, pickFreeExam, createFreeSession } from "./free.js";
 
 const screen = document.getElementById("screen");
 const examId = new URLSearchParams(location.search).get("e");
 const back = (hash = "") => { location.href = "dashboard.html" + hash; };
 
 let user, profile, meta, session, questions = [], subjects = [], seed = "", orders = {};
+let freeRun = false;   // a user without premium taking a free exam
 let resp = {}, marked = {}, seen = {};   // resp stores the ORIGINAL option index (before shuffling)
 let cur = 0, endAt = 0, offset = 0, timer = null, submitting = false;
 
@@ -52,7 +54,15 @@ requireLogin(async (u, p) => {
   seed = u.uid + "|" + meta.id;
 
   if (st.status === "inprogress") { session = st.last; return begin(); }
-  if (!premium) return back("#account");
+  if (!premium) {
+    if (ctx.sessions.some((s) => s.examId === examId) || !freeDay(p)) return back();
+    let used = null;
+    try { used = await loadUse(u.uid); } catch (e) { return back(); }
+    const pick = pickFreeExam(ctx.metas, ctx.sessions, trackOfMeta(meta), trackOfDay);
+    if (used || !pick || pick.id !== examId) return back();
+    freeRun = true;
+    return intro({ meta, status: "ready" });
+  }
   if (["ready", "retry", "scheduled"].includes(st.status)) return intro(st);
   back();
 });
@@ -60,8 +70,8 @@ requireLogin(async (u, p) => {
 // ------------------------------------------------------------ intro
 function intro(st) {
   const time = profile.examTime || "18:00";
-  const at = openAtMs(meta);
-  const open = at ? Date.now() >= at : canStartNow(time);
+  const at = freeRun ? 0 : openAtMs(meta);
+  const open = freeRun || (at ? Date.now() >= at : canStartNow(time));
   const sections = meta.quotas
     ? (meta.subjectOrder || Object.keys(meta.quotas)).filter((s) => meta.quotas[s])
         .map((s) => `<div class="item"><div class="t">${esc(s)}</div><b>${meta.quotas[s]}</b></div>`).join("")
@@ -84,12 +94,13 @@ function intro(st) {
     ${sections ? `<div class="card"><h3>Sections</h3>${sections}</div>` : ""}
     <div class="card"><h3>Instructions</h3>
       <ol class="steps">
-        <li>You need ${meta.passPercent}% to pass${at ? "" : " and unlock the next day"}.</li>
+        <li>You need ${meta.passPercent}% to pass${at || freeRun ? "" : " and unlock the next day"}.</li>
+        ${freeRun ? "<li>This is your free exam for today. You get one attempt.</li>" : ""}
         <li>The timer starts when you press Start and cannot be paused.</li>
         <li>You can move between sections and questions at any time.</li>
         <li>Answers are not marked right or wrong during the exam. You will see everything in your result.</li>
         <li>The exam is submitted automatically when the time ends.</li>
-        <li>Your paper is unique to you.${at ? "" : " Only one exam can be started per day."}</li>
+        <li>Your paper is unique to you.${at || freeRun ? "" : " Only one exam can be started per day."}</li>
       </ol></div>
     <button class="btn" id="go" ${open ? "" : "disabled"}>${open ? (st.status === "retry" ? "Start retry" : "Start exam") : "Opens " + (at ? fmtAt(at) : "at " + fmtTime(time))}</button>`;
   document.getElementById("go").onclick = start;
@@ -106,15 +117,19 @@ async function start() {
   const btn = document.getElementById("go"); btn.disabled = true; btn.textContent = "Starting...";
   try {
     const ctx = await loadContext(user.uid); // re-check right before starting
-    const st = examStates(trackCtx(ctx, trackOfMeta(meta))).find((s) => s.meta.id === examId);
+    let st = examStates(trackCtx(ctx, trackOfMeta(meta))).find((s) => s.meta.id === examId);
+    if (freeRun) {
+      const m = ctx.metas.find((x) => x.id === examId);
+      st = m && freeDay(profile) && !ctx.sessions.some((s) => s.examId === examId) ? { meta: m, status: "ready" } : null;
+    }
     if (!st || !["ready", "retry"].includes(st.status)) return back();
     meta = st.meta;
     const attemptNo = (st.last ? st.last.attemptNo : 0) + 1;
     const id = `${user.uid}_${meta.id}_a${attemptNo}`;
     const t0 = Date.now();
-    await setDoc(doc(db, "sessions", id), {
-      uid: user.uid, examId: meta.id, dayNumber: meta.dayNumber, attemptNo, startedAt: serverTimestamp()
-    });
+    const data = { uid: user.uid, examId: meta.id, dayNumber: meta.dayNumber, attemptNo, startedAt: serverTimestamp() };
+    if (freeRun) await createFreeSession(user.uid, id, data);
+    else await setDoc(doc(db, "sessions", id), data);
     const snap = await getDoc(doc(db, "sessions", id));
     const startedAt = snap.data().startedAt.toMillis();
     offset = startedAt - t0; // device clock vs server clock
@@ -303,7 +318,7 @@ async function doSubmit(auto) {
     const late = e && e.code === "permission-denied";
     if (late) window.onbeforeunload = null;
     screen.innerHTML = `<div class="card warn"><h3>${late ? "Your answers could not be submitted" : "Could not submit"}</h3>
-      <p class="sub">${late ? "The exam window has closed, so this attempt was not accepted. You can try again tomorrow."
+      <p class="sub">${late ? "The exam window has closed, so this attempt was not accepted." + (profile.plan === "active" && profile.expiresAt && profile.expiresAt.toMillis() > Date.now() ? " You can try again tomorrow." : "")
                             : "Please check your internet connection. Your answers are saved on this device."}</p>
       ${late ? '<a class="btn" href="dashboard.html">Back to home</a>' : '<button class="btn" id="retry">Try again</button>'}</div>`;
     if (!late) {

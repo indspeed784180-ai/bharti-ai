@@ -3,6 +3,8 @@ import { loadContext } from "./data.js";
 import { ensureBoard, ensureScore } from "./grade.js";
 import { examStates, trackCtx, dispDay, trackOfDay, TRACKS, tracksFor, isAssam, canStartNow, openAtMs, DAY_MS, rewardStatus, REWARD_TAG, streakInfo, earnedBadges, weekKey } from "./logic.js";
 import { getTrack, setTrack } from "./lang.js";
+import { freeDay, nextSunday, dayKey, loadUse, loadApply, applySunday, pickFreeExam } from "./free.js";
+import { showAd } from "./ads.js";
 import { esc, toast, firstName, fmtDate, fmtDateTime, daysLeft, tsMs, copyText } from "./ui.js";
 import {
   db, collection, getDocs, query, where, orderBy, limit, addDoc, updateDoc, doc, serverTimestamp, Timestamp
@@ -11,7 +13,7 @@ import {
 const $ = (id) => document.getElementById(id);
 const view = $("view");
 const S = { tab: "home", uid: null, profile: null, premium: false, ctx: null, states: [], board: null,
-            friends: null, top: null, payments: null, rankMode: "friends", rankPeriod: "week", topWeek: null, track: "ssc", jobs: null };
+            friends: null, top: null, payments: null, rankMode: "friends", rankPeriod: "week", topWeek: null, track: "ssc", jobs: null, use: undefined, applied: "" };
 
 requireLogin(async (user, profile) => {
   if (!profile) {
@@ -61,6 +63,7 @@ async function refreshAll() {
     }
     S.states = examStates(trackCtx(S.ctx, S.track));
     await loadPayments();
+    try { S.use = await loadUse(S.uid); S.applied = await loadApply(S.uid); } catch (e) { S.use = undefined; }
   } catch (e) {
     S.ctx = { metas: [], scores: [], sessions: [], attemptIds: [], settings: {} };
     S.states = [];
@@ -138,7 +141,7 @@ function qCount(m) {
 const isReward = (p) => p.utr === REWARD_TAG;
 
 function streakCard() {
-  if (!S.premium && !S.ctx.sessions.length) return "";
+  if (!S.premium) return "";
   const st = streakInfo(S.ctx.sessions);
   const msg = st.today ? "You took today's exam. Come back tomorrow to keep it going." : st.current ? "Take today's exam to keep your streak alive." : "Take an exam today to start a new streak.";
   return `<div class="card streak"><div><span class="chip gold">STREAK</span><p class="sub" style="margin:8px 0 0">${msg}</p></div>
@@ -170,33 +173,55 @@ function rewardCard() {
     <div class="bar"><i style="width:${pct}%"></i></div><div class="muted small">${note}</div></div>`;
 }
 
-async function startTrial() {
-  const b = $("trialGo"); if (b) b.disabled = true;
-  const exp = Timestamp.fromMillis(Date.now() + TRIAL_DAYS * DAY_MS - 5 * 60000);
-  try {
-    await updateDoc(doc(db, "users", S.uid), { plan: "active", expiresAt: exp, startAt: serverTimestamp(), trialUsed: true });
-    S.profile = { ...S.profile, plan: "active", expiresAt: exp, startAt: Timestamp.now(), trialUsed: true };
-    S.premium = true;
-    await refreshAll();
-    toast("Your free trial has started. Enjoy!", "ok");
-    render();
-  } catch (e) { toast("Could not start the trial. Please try again.", "err"); if (b) b.disabled = false; }
+// ---------------------------------------------------------------- FREE EXAMS
+function freeCard() {
+  if (S.premium || S.use === undefined) return "";
+  const kind = freeDay(S.profile);
+  const last = [...S.ctx.sessions].sort((a, b) => b.startedAt - a.startedAt)[0];
+  const lastMeta = last && S.ctx.metas.find((m) => m.id === last.examId);
+  const running = last && lastMeta && !S.ctx.attemptIds.includes(last.id) && Date.now() < last.startedAt + lastMeta.durationMin * 60000;
+  const sunday = nextSunday(Date.now() + (kind || S.use ? DAY_MS : 0));
+  const applied = S.applied === dayKey(sunday);
+  const dayName = new Date(sunday).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Kolkata" });
+  const next = applied ? `<p class="sub">Applied. Your next free exam is on <b>${dayName}</b>, at any time of the day.</p>`
+    : `<p class="sub">Next free exam: <b>${dayName}</b>, at any time of the day.</p><button class="btn" id="apply" data-sunday="${sunday}">Apply for Sunday</button>`;
+  let body;
+  if (running) body = `<p class="sub">Your exam is in progress.</p><a class="btn" href="exam.html?e=${encodeURIComponent(lastMeta.id)}">Resume exam</a>`;
+  else if (kind && !S.use) {
+    const m = pickFreeExam(S.ctx.metas, S.ctx.sessions, S.track, trackOfDay);
+    body = m ? `<div class="t">${esc(m.title)}</div><p class="sub">${kind === "welcome" ? "Welcome! Your first exam is free today." : "It is Sunday. Your free exam is ready."} ${qCount(m)} questions &bull; ${m.durationMin} min.</p>
+      <a class="btn" href="exam.html?e=${encodeURIComponent(m.id)}">Start free exam</a>`
+      : '<p class="sub">No new exam is available for this course yet. Please check back soon.</p>';
+  } else body = next;
+  const done = [...S.ctx.sessions].filter((s) => S.ctx.attemptIds.includes(s.id)).sort((a, b) => b.startedAt - a.startedAt)[0];
+  const result = done && !running ? `<a class="btn ghost" href="result.html?s=${encodeURIComponent(done.id)}">See my last result</a>` : "";
+  return `<div class="card gold"><span class="chip ok">FREE</span><h3 style="margin-top:8px">Free exam every Sunday</h3>${trackBar()}${body}${result}</div>`;
 }
 
-async function claimReward() {
-  const r = rewardStatus(S.ctx.scores);
-  if (!r.eligible) return;
-  const b = $("rwClaim"); if (b) b.disabled = true;
-  try {
-    await addDoc(collection(db, "payments"), {
-      uid: S.uid, name: S.profile.name, phone: S.profile.phone,
-      amount: 0, utr: REWARD_TAG, status: "pending", createdAt: serverTimestamp()
-    });
-    await loadPayments();
-    toast("Claim sent. We will add your free month soon.", "ok");
-    render();
-  } catch (e) { toast("Could not send the claim. Please try again.", "err"); if (b) b.disabled = false; }
+function bindFree() {
+  const b = $("apply"); if (!b) return;
+  b.onclick = async () => {
+    b.disabled = true;
+    try { S.applied = await applySunday(S.uid, Number(b.dataset.sunday)); toast("Applied. See you on Sunday.", "ok"); render(); }
+    catch (e) { toast("Could not apply. Please check your connection and try again.", "err"); b.disabled = false; }
+  };
 }
+
+// ---------------------------------------------------------------- HOME cards
+function jobsCard() {
+  const list = openJobs();
+  if (!list.length) return `<a class="linkrow" href="#jobs" data-go="jobs"><span>Assam job vacancies</span><span aria-hidden="true">&rsaquo;</span></a>`;
+  const fresh = list.some((j) => Date.now() - Number(String(j.id).startsWith("job") ? parseInt(j.id.slice(3), 36) : 0) < 7 * DAY_MS);
+  const rows = list.slice(0, 2).map((j) => {
+    const n = j.lastDate ? Math.round((Date.parse(j.lastDate) - Date.parse(todayIST())) / DAY_MS) : null;
+    return `<div class="jobrow"><b>${esc(j.title)}</b><span class="muted small">${n === null ? "" : n === 0 ? "Last day today" : n + (n === 1 ? " day left" : " days left")}</span></div>`;
+  }).join("");
+  return `<div class="card job-glow"><div class="row2"><b class="jobhead">Assam job vacancies</b>${fresh ? '<span class="chip bad">NEW</span>' : `<span class="chip ok">${list.length} open</span>`}</div>
+    ${rows}<a class="btn" href="#jobs" data-go="jobs">View all vacancies</a></div>`;
+}
+const importantCard = () => `<a class="card" href="practice.html?m=important" style="display:block;text-decoration:none;color:inherit">
+  <span class="chip info">TODAY</span><h3 style="margin-top:8px">${S.premium ? 5 : 3} important questions</h3>
+  <p class="sub" style="margin-bottom:0">With answers and explanations in English, Hindi and Assamese. Copy them into your notebook.</p></a>`;
 
 function viewHome() {
   const s = S.ctx.settings;
@@ -226,8 +251,6 @@ function viewHome() {
       <p class="sub">A new exam every day for ${planDays()} days${price() ? ` for just ₹${price()}${perDay ? ` (about ₹${perDay} a day)` : ""}` : ""}.</p>
       <ul class="perks"><li>${planDays()} SSC-pattern exams, a different paper for every user</li><li>Unlimited practice by subject with instant answers</li><li>Daily quiz and current affairs</li><li>Live ranking, and points you earn with friends</li></ul>
       <button class="btn" data-go="account">Subscribe now</button></div>
-      ${S.profile.trialUsed ? "" : `<div class="card"><span class="chip ok">FREE TRIAL</span><h3 style="margin-top:8px">Try everything free for ${TRIAL_DAYS} days</h3>
-      <p class="sub">Full access to the daily exams, practice and quiz. No payment needed.</p><button class="btn" id="trialGo">Start my ${TRIAL_DAYS}-day free trial</button></div>`}
       <a class="card" href="practice.html?m=demo" style="display:block;text-decoration:none;color:inherit"><span class="chip ok">FREE</span>
       <h3 style="margin-top:8px">Try a free demo exam</h3>
       <p class="sub" style="margin-bottom:0">10 questions in the real exam style. See your score and the explanations in 5 minutes.</p></a>`;
@@ -242,19 +265,21 @@ function viewHome() {
   const zone = `<div class="muted small eyebrow" style="margin:6px 0 8px">PRACTICE</div>
     <div class="tiles">
       <a class="tile" href="${S.premium ? "practice.html?m=practice" : "#"}" ${S.premium ? "" : 'data-go="account"'}>${lock}<div class="ic">${IC.book}</div><b>Practice</b><span>Any subject</span></a>
-      <a class="tile" href="${S.premium ? "practice.html?m=daily" : "#"}" ${S.premium ? "" : 'data-go="account"'}>${lock}<div class="ic">${IC.bolt}</div><b>Daily quiz</b><span>5 questions a day</span></a>
+      <a class="tile" href="practice.html?m=daily"><div class="ic">${IC.bolt}</div><b>Daily quiz</b><span>5 questions a day</span></a>
       <a class="tile" href="${S.premium ? "practice.html?m=mistakes" : "#"}" ${S.premium ? "" : 'data-go="account"'}>${lock}<div class="ic">${IC.redo}</div><b>My Mistakes</b><span>Fix wrong answers</span></a>
       <a class="tile" href="${S.premium ? "practice.html?m=progress" : "#"}" ${S.premium ? "" : 'data-go="account"'}>${lock}<div class="ic">${IC.chart}</div><b>My progress</b><span>Subject-wise</span></a>
     </div>`;
   const best = S.ctx.scores.reduce((a, b) => Math.max(a, b.percent || 0), 0);
   const recent = [...S.ctx.scores].sort((a, b) => (b.gradedAt || 0) - (a.gradedAt || 0)).slice(0, 3);
-  const exam = `<div class="card main"><div class="muted small eyebrow">${S.premium ? "TODAY'S EXAM" : "EXAMS"}</div>${trackBar()}${nextAction().html}</div>`;
+  const exam = S.premium ? `<div class="card main"><div class="muted small eyebrow">TODAY'S EXAM</div>${trackBar()}${nextAction().html}</div>` : freeCard();
   view.innerHTML = `
     <div class="page-title">Hello, ${esc(firstName(S.profile.name))}</div>
     ${s.announcement ? `<div class="card"><span class="chip info">NOTICE</span><p style="margin:8px 0 0">${esc(s.announcement)}</p></div>` : ""}
-    ${S.premium ? exam + sub : sub + exam}
+    ${jobsCard()}
+    ${exam}
+    ${importantCard()}
+    ${sub}
     ${renewCard()}
-    <a class="linkrow" href="#jobs" data-go="jobs"><span>Assam job vacancies${openJobs().length ? ` <em class="chip ok" style="font-style:normal">${openJobs().length} open</em>` : ""}</span><span aria-hidden="true">&rsaquo;</span></a>
     ${zone}
     ${rewardCard()}
     ${S.premium ? "" : streakCard()}
@@ -265,7 +290,7 @@ function viewHome() {
     ${s.channelUrl ? `<a class="linkrow" target="_blank" rel="noopener" href="${esc(s.channelUrl)}"><span>Join our WhatsApp channel for exam alerts</span><span aria-hidden="true">&rsaquo;</span></a>` : ""}`;
   bindGo(); bindTrack();
   if ($("rwClaim")) $("rwClaim").onclick = claimReward;
-  if ($("trialGo")) $("trialGo").onclick = startTrial;
+  bindFree();
 }
 
 // Course switcher. Only users from Assam see it (everyone else just has the SSC course).
@@ -320,6 +345,7 @@ function viewJobs() {
     ${S.jobs === null ? '<div class="card skel" aria-label="Loading"><i></i><i></i><i></i></div>'
       : S.jobs === false ? '<div class="card"><p class="sub">Could not load the vacancies. Check your connection and try again.</p></div>'
       : list.map(jobCard).join("") || '<div class="card"><p class="sub">No open vacancies right now. Please check again soon.</p></div>'}`;
+  if (list.length) showAd(view, S.ctx.settings, S.premium);
 }
 
 // ---------------------------------------------------------------- EXAMS
@@ -329,7 +355,7 @@ function viewExams() {
     bindTrack();
     return;
   }
-  const banner = S.premium ? "" : `<div class="card warn"><h3>Subscription required</h3><p class="sub">Subscribe to start the daily exams.</p><button class="btn" data-go="account">Subscribe now</button></div>`;
+  const banner = S.premium ? "" : `<div class="card warn"><h3>Daily exams need a subscription</h3><p class="sub">Your free Sunday exam is on the Home tab. Subscribe for a new exam every day.</p><button class="btn" data-go="account">Subscribe now</button></div>`;
   const cards = S.states.map((st) => {
     const m = st.meta;
     const mine = S.ctx.scores.filter((x) => x.examId === m.id).sort((a, b) => b.attemptNo - a.attemptNo);
@@ -339,7 +365,8 @@ function viewExams() {
       passed: ["ok", "Passed"], ready: ["gold", "Ready"], retry: ["gold", "Retry"], wait: ["info", "Tomorrow"],
       inprogress: ["info", "In progress"], pending: ["info", "Result pending"], locked: ["", "Locked"], scheduled: ["info", "Scheduled"]
     };
-    const [cls, label] = map[st.status];
+    let [cls, label] = map[st.status];
+    if (!S.premium && (st.status === "retry" || st.status === "wait")) [cls, label] = ["info", "Taken"];
     let action = "";
     if (S.premium && (st.status === "ready" || st.status === "retry" || st.status === "inprogress")) {
       action = `<a class="btn sm" style="margin-top:10px" href="exam.html?e=${encodeURIComponent(m.id)}">${st.status === "inprogress" ? "Resume" : st.status === "retry" ? "Retry" : "Start"}</a>`;
