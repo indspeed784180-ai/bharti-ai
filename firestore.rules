@@ -1,6 +1,5 @@
 rules_version = '2';
 
-// BHARTI AI - Firestore security rules
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -9,14 +8,16 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return signedIn() && request.auth.uid == 'KQ7WJskWfxQZtlkI7Eo3BtvUjBp2';
+      return signedIn()
+        && request.auth.uid == 'KQ7WJskWfxQZtlkI7Eo3BtvUjBp2';
     }
 
     function me() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return get(
+        /databases/$(database)/documents/users/$(request.auth.uid)
+      ).data;
     }
 
-    // Subscription is active and not expired (checked with server time)
     function isPremium() {
       return signedIn()
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
@@ -25,148 +26,296 @@ service cloud.firestore {
         && me().expiresAt > request.time;
     }
 
-    // ---------- Users ----------
+    function appSettings() {
+      return exists(/databases/$(database)/documents/settings/app)
+        ? get(/databases/$(database)/documents/settings/app).data
+        : {};
+    }
+
+    // An exam with a time set by the admin cannot be started before it
+    function examIsOpen(examId) {
+      let openAt = get(/databases/$(database)/documents/examMeta/$(examId)).data.get('openAt', null);
+      return openAt == null || openAt <= request.time;
+    }
+
+    // Free exams (India time): one on the sign-up day and one every Sunday
+    function istNow() {
+      return request.time + duration.value(330, 'm');
+    }
+
+    function dayKey(t) {
+      return string(t.year()) + '-' + string(t.month()) + '-' + string(t.day());
+    }
+
+    function freeUseId() {
+      return request.auth.uid + '_' + dayKey(istNow());
+    }
+
+    function isFreeDay() {
+      let created = me().get('createdAt', null);
+      return istNow().dayOfWeek() == 7
+        || (created != null && dayKey(created + duration.value(330, 'm')) == dayKey(istNow()));
+    }
+
+    // The freeUse record is written in the same batch, and only once per day
+    function isFreeExam(examId, sessionId) {
+      let useId = freeUseId();
+      return isFreeDay()
+        && sessionId == request.auth.uid + '_' + examId + '_a1'
+        && !exists(/databases/$(database)/documents/freeUse/$(useId))
+        && existsAfter(/databases/$(database)/documents/freeUse/$(useId))
+        && getAfter(/databases/$(database)/documents/freeUse/$(useId)).data.examId == examId;
+    }
+
+    // Must match releaseAtMs() in js/logic.js
+    function resultIsReleased(examId, attemptId) {
+      let meta = get(/databases/$(database)/documents/examMeta/$(examId)).data;
+      let attempt = get(/databases/$(database)/documents/attempts/$(attemptId)).data;
+      let s = appSettings();
+      let sent = attempt.submittedAt;
+      // midnight India time of the submission day
+      let dayStart = (sent + duration.value(330, 'm')).date() - duration.value(330, 'm');
+      let mins = s.get('resultMinutes', -1);
+      let daily = dayStart + duration.value(mins, 'm');
+      let manual = meta.get('resultReleaseAt', null);
+
+      return signedIn()
+        && attempt.uid == request.auth.uid
+        && (
+          (manual != null && sent < manual && manual <= request.time)
+          || ((mins >= 0 && sent < daily)
+            ? daily <= request.time
+            : sent + duration.value(s.get('resultDelayMin', 60), 'm') <= request.time)
+        );
+    }
+
+    function releasedIfExists(examId, attemptId) {
+      return exists(/databases/$(database)/documents/attempts/$(attemptId))
+        && resultIsReleased(examId, attemptId);
+    }
+
+    function anyResultReleased(examId) {
+      let base = request.auth.uid + '_' + examId + '_a';
+      return signedIn() && (
+        releasedIfExists(examId, base + '1')
+        || releasedIfExists(examId, base + '2')
+        || releasedIfExists(examId, base + '3')
+        || releasedIfExists(examId, base + '4')
+        || releasedIfExists(examId, base + '5')
+      );
+    }
+
     match /users/{uid} {
-      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow read: if signedIn()
+        && (request.auth.uid == uid || isAdmin());
 
       allow create: if signedIn()
         && request.auth.uid == uid
         && request.resource.data.plan == 'none'
         && request.resource.data.points == 0
         && request.resource.data.keys().hasOnly([
-             'name', 'phone', 'state', 'examTime', 'plan', 'points', 'expiresAt',
-             'startAt', 'referralCode', 'referredBy', 'createdAt'])
+          'name', 'phone', 'state', 'examTime', 'plan', 'points',
+          'expiresAt', 'startAt', 'referralCode', 'referredBy', 'createdAt'
+        ])
+        && request.resource.data.createdAt == request.time
         && request.resource.data.name is string
         && request.resource.data.name.size() <= 60
         && request.resource.data.state is string;
 
-      // Users can change only their name, state and exam time. Plan and expiry are admin-only.
       allow update: if isAdmin()
-        || (signedIn() && request.auth.uid == uid
-            && request.resource.data.diff(resource.data).affectedKeys()
-                 .hasOnly(['name', 'state', 'examTime'])
-            && request.resource.data.name.size() <= 60
-            && request.resource.data.examTime.matches('[0-2][0-9]:[0-5][0-9]'));
+        || (
+          signedIn()
+          && request.auth.uid == uid
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['name', 'state', 'examTime'])
+          && request.resource.data.name.size() <= 60
+          && request.resource.data.examTime.matches('[0-2][0-9]:[0-5][0-9]')
+        );
 
       allow delete: if isAdmin();
     }
 
-    // ---------- Referral codes (code -> uid) ----------
     match /referralCodes/{code} {
       allow get: if signedIn();
       allow list: if false;
-      allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid;
       allow update, delete: if isAdmin();
     }
 
-    // ---------- App settings (price, UPI id, notice) ----------
     match /settings/{id} {
       allow read: if signedIn();
       allow write: if isAdmin();
     }
 
-    // ---------- Exam info (title, duration, marking). No questions here. ----------
     match /examMeta/{examId} {
       allow read: if signedIn();
       allow write: if isAdmin();
     }
 
-    // ---------- Questions (no answers). Only after the user has started that exam. ----------
     match /examQ/{examId} {
       allow read: if isAdmin()
-        || (signedIn()
-            && exists(/databases/$(database)/documents/sessions/$(request.auth.uid + '_' + examId + '_a1')));
+        || (
+          signedIn()
+          && exists(
+            /databases/$(database)/documents/sessions/$(request.auth.uid + '_' + examId + '_a1')
+          )
+        );
       allow write: if isAdmin();
     }
 
-    // ---------- Correct answers. Only after the user has submitted that exam. ----------
     match /examKeys/{examId} {
       allow read: if isAdmin()
-        || (signedIn()
-            && exists(/databases/$(database)/documents/attempts/$(request.auth.uid + '_' + examId + '_a1')));
+        || anyResultReleased(examId);
       allow write: if isAdmin();
     }
 
-    // ---------- Sessions (exam start time, set by the server clock) ----------
     match /sessions/{sessionId} {
-      allow read: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.uid == request.auth.uid);
 
-      allow create: if isPremium()
+      allow create: if signedIn()
+        && (isPremium() || isFreeExam(request.resource.data.examId, sessionId))
         && request.resource.data.uid == request.auth.uid
-        && sessionId.matches(request.auth.uid + '_' + request.resource.data.examId + '_a[0-9]+')
-        && request.resource.data.keys().hasOnly(['uid', 'examId', 'dayNumber', 'attemptNo', 'startedAt'])
+        && sessionId.matches(
+          request.auth.uid + '_' + request.resource.data.examId + '_a[0-9]+'
+        )
+        && request.resource.data.keys().hasOnly([
+          'uid', 'examId', 'dayNumber', 'attemptNo', 'startedAt'
+        ])
         && request.resource.data.startedAt == request.time
-        && get(/databases/$(database)/documents/examMeta/$(request.resource.data.examId)).data.status == 'live'
-        && get(/databases/$(database)/documents/examMeta/$(request.resource.data.examId)).data.dayNumber
-             == request.resource.data.dayNumber;
+        && get(
+          /databases/$(database)/documents/examMeta/$(request.resource.data.examId)
+        ).data.status == 'live'
+        && get(
+          /databases/$(database)/documents/examMeta/$(request.resource.data.examId)
+        ).data.dayNumber == request.resource.data.dayNumber
+        && examIsOpen(request.resource.data.examId);
 
       allow update, delete: if isAdmin();
     }
 
-    // ---------- Attempts (the user's answers). One per session, accepted only inside the exam window. ----------
     match /attempts/{attemptId} {
-      allow read: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.uid == request.auth.uid);
 
       allow create: if signedIn()
         && request.resource.data.uid == request.auth.uid
-        && exists(/databases/$(database)/documents/sessions/$(attemptId))
-        && get(/databases/$(database)/documents/sessions/$(attemptId)).data.uid == request.auth.uid
-        && get(/databases/$(database)/documents/sessions/$(attemptId)).data.examId == request.resource.data.examId
-        && get(/databases/$(database)/documents/sessions/$(attemptId)).data.attemptNo == request.resource.data.attemptNo
-        && get(/databases/$(database)/documents/sessions/$(attemptId)).data.dayNumber == request.resource.data.dayNumber
-        && request.resource.data.keys().hasOnly(['uid', 'examId', 'dayNumber', 'attemptNo', 'state', 'responses', 'submittedAt'])
+        && exists(
+          /databases/$(database)/documents/sessions/$(attemptId)
+        )
+        && get(
+          /databases/$(database)/documents/sessions/$(attemptId)
+        ).data.uid == request.auth.uid
+        && get(
+          /databases/$(database)/documents/sessions/$(attemptId)
+        ).data.examId == request.resource.data.examId
+        && get(
+          /databases/$(database)/documents/sessions/$(attemptId)
+        ).data.attemptNo == request.resource.data.attemptNo
+        && get(
+          /databases/$(database)/documents/sessions/$(attemptId)
+        ).data.dayNumber == request.resource.data.dayNumber
+        && request.resource.data.keys().hasOnly([
+          'uid', 'examId', 'dayNumber', 'attemptNo',
+          'state', 'responses', 'submittedAt'
+        ])
         && request.resource.data.state == me().state
         && request.resource.data.submittedAt == request.time
-        && request.time < get(/databases/$(database)/documents/sessions/$(attemptId)).data.startedAt
-             + duration.value(get(/databases/$(database)/documents/examMeta/$(request.resource.data.examId)).data.durationMin + 2, 'm');
+        && request.time < get(
+          /databases/$(database)/documents/sessions/$(attemptId)
+        ).data.startedAt
+          + duration.value(
+            get(
+              /databases/$(database)/documents/examMeta/$(request.resource.data.examId)
+            ).data.durationMin + 2,
+            'm'
+          );
 
       allow update, delete: if isAdmin();
     }
 
-    // ---------- Scores ----------
     match /scores/{scoreId} {
-      allow read: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      // lets the app check for its own score before it exists
+      allow get: if signedIn() && resource == null
+        && scoreId.matches(request.auth.uid + '_.*');
+
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.uid == request.auth.uid);
 
       allow create: if isAdmin()
-        || (signedIn()
-            && request.resource.data.uid == request.auth.uid
-            && exists(/databases/$(database)/documents/attempts/$(scoreId))
-            && get(/databases/$(database)/documents/attempts/$(scoreId)).data.uid == request.auth.uid
-            && request.resource.data.keys().hasOnly([
-                 'uid', 'examId', 'dayNumber', 'attemptNo', 'total', 'correct', 'wrong', 'skipped',
-                 'marks', 'maxMarks', 'percent', 'passed', 'points', 'by', 'gradedAt'])
-            && request.resource.data.percent >= 0
-            && request.resource.data.percent <= 100);
+        || (
+          signedIn()
+          && request.resource.data.uid == request.auth.uid
+          && exists(
+            /databases/$(database)/documents/attempts/$(scoreId)
+          )
+          && get(
+            /databases/$(database)/documents/attempts/$(scoreId)
+          ).data.uid == request.auth.uid
+          && get(
+            /databases/$(database)/documents/attempts/$(scoreId)
+          ).data.examId == request.resource.data.examId
+          && get(
+            /databases/$(database)/documents/attempts/$(scoreId)
+          ).data.dayNumber == request.resource.data.dayNumber
+          && get(
+            /databases/$(database)/documents/attempts/$(scoreId)
+          ).data.attemptNo == request.resource.data.attemptNo
+          && request.resource.data.keys().hasOnly([
+            'uid', 'examId', 'dayNumber', 'attemptNo',
+            'total', 'correct', 'wrong', 'skipped',
+            'marks', 'maxMarks', 'percent', 'passed',
+            'points', 'by', 'gradedAt'
+          ])
+          && request.resource.data.percent >= 0
+          && request.resource.data.percent <= 100
+          && resultIsReleased(request.resource.data.examId, scoreId)
+        );
 
       allow update, delete: if isAdmin();
     }
 
-    // ---------- Leaderboard cards (first name only, no phone number) ----------
     match /board/{uid} {
       allow read: if signedIn();
 
       allow create: if isAdmin()
-        || (signedIn() && request.auth.uid == uid
-            && request.resource.data.keys().hasOnly(['name', 'state', 'referrerUid', 'points', 'daysPassed', 'days', 'updatedAt'])
-            && request.resource.data.points == 0
-            && request.resource.data.daysPassed == 0
-            && request.resource.data.referrerUid == me().referredBy);
+        || (
+          signedIn()
+          && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly([
+            'name', 'state', 'referrerUid', 'points',
+            'daysPassed', 'days', 'updatedAt'
+          ])
+          && request.resource.data.points == 0
+          && request.resource.data.daysPassed == 0
+          && request.resource.data.referrerUid == me().referredBy
+        );
 
       allow update: if isAdmin()
-        || (signedIn() && request.auth.uid == uid
-            && request.resource.data.diff(resource.data).affectedKeys()
-                 .hasOnly(['name', 'state', 'points', 'daysPassed', 'days', 'updatedAt']));
+        || (
+          signedIn()
+          && request.auth.uid == uid
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly([
+              'name', 'state', 'points',
+              'daysPassed', 'days', 'updatedAt', 'wk', 'wkPoints'
+            ])
+        );
 
       allow delete: if isAdmin();
     }
 
-    // ---------- Payments (manual UPI verification) ----------
     match /payments/{paymentId} {
-      allow read: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.uid == request.auth.uid);
 
       allow create: if signedIn()
         && request.resource.data.uid == request.auth.uid
-        && request.resource.data.keys().hasOnly(['uid', 'name', 'phone', 'amount', 'utr', 'status', 'createdAt'])
+        && request.resource.data.keys().hasOnly([
+          'uid', 'name', 'phone', 'amount',
+          'utr', 'status', 'createdAt'
+        ])
         && request.resource.data.status == 'pending'
         && request.resource.data.amount is number
         && request.resource.data.utr is string
@@ -175,6 +324,65 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time;
 
       allow update, delete: if isAdmin();
+    }
+
+    match /reports/{reportId} {
+      allow read, update, delete: if isAdmin();
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && reportId.matches(request.auth.uid + '_.*')
+        && request.resource.data.keys().hasOnly([
+          'uid', 'name', 'subject', 'qid', 'source',
+          'text', 'note', 'status', 'createdAt'
+        ])
+        && request.resource.data.status == 'open'
+        && request.resource.data.text is string
+        && request.resource.data.text.size() <= 600
+        && request.resource.data.note is string
+        && request.resource.data.note.size() <= 300
+        && request.resource.data.createdAt == request.time;
+    }
+
+    match /practiceBank/{docId} {
+      allow read: if isAdmin() || isPremium();
+      allow write: if isAdmin();
+    }
+
+    match /daily/{date} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /demo/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    // Vacancies are public, so the study pages can show them without login
+    match /jobs/{jobId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /freeUse/{useDoc} {
+      allow read: if signedIn() && (useDoc.matches(request.auth.uid + '_.*') || isAdmin());
+      allow create: if signedIn()
+        && useDoc == freeUseId()
+        && request.resource.data.keys().hasOnly(['uid', 'examId', 'at'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.examId is string;
+      allow delete: if isAdmin();
+    }
+
+    // "Apply" for the coming Sunday
+    match /freeApps/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['uid', 'date', 'updatedAt'])
+        && request.resource.data.uid == uid
+        && request.resource.data.date is string
+        && request.resource.data.date.size() <= 10;
+      allow delete: if isAdmin();
     }
 
     match /{document=**} {
