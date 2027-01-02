@@ -54,11 +54,30 @@ async function loadAll() {
     } catch (e) { A.reports = []; }
     say("");
     draw();
+    await syncExamIndex();
   } catch (err) {
     $("panel").classList.add("hidden");
     say(err.code === "permission-denied"
       ? "This account is not an admin. Check the admin UID in the Firestore rules."
       : "Could not load data. Check your connection.", "err");
+  }
+}
+
+// Keeps settings/examIndex equal to the live exams; students read this one document
+const plain = (v) => v && typeof v.toMillis === "function" ? { t: v.toMillis() }
+  : Array.isArray(v) ? v.map(plain)
+  : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, plain(v[k])])) : v;
+async function syncExamIndex() {
+  try {
+    const list = A.metas.filter((m) => m.status === "live");
+    const s = await getDoc(doc(db, "settings", "examIndex"));
+    if (s.exists() && JSON.stringify(plain(s.data().list)) === JSON.stringify(plain(list))) return;
+    await setDoc(doc(db, "settings", "examIndex"), { list, updatedAt: serverTimestamp() });
+    toast(`Student app updated: ${list.length} live exam(s)`, "ok");
+  } catch (e) {
+    // A stale list is worse than none: without it the app reads the exams directly
+    try { await deleteDoc(doc(db, "settings", "examIndex")); } catch (x) { /* ignore */ }
+    toast("Could not update the exam list for students. Open the admin panel again.", "err");
   }
 }
 
